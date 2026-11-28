@@ -380,6 +380,18 @@ def test_low_preset_serves_its_single_stacker(eval_metric, expected_head):
     assert np.isfinite(proba).all()
 
 
+@pytest.mark.parametrize("preset", ["medium", "high"])
+def test_means_exclude_ridge_stackers(preset):
+    """The served means leave out the ridge stackers (MEAN_STACKER_EXCLUDE)."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        model = TSCGlueClassifier(preset=preset, runs_dir=tmp_dir)
+        pools = model._mean_pools()
+    assert pools
+    for members in pools.values():
+        assert members
+        assert not set(members) & set(models.TSCGlueEnhancedV4.MEAN_STACKER_EXCLUDE)
+
+
 def test_best_preset_serves_blend_head():
     """`best` = high, served through the wmean-T-ll-L2 blend of base and stacker probabilities."""
     X_train, y_train = _make_classification_data(n_per_class=9, n_classes=3, seed=0)

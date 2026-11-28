@@ -420,6 +420,9 @@ class TSCGlueEnhancedV4(BaseClassifier):
 
     MEAN_STACKER_NAME = "probability-stack-mean"
     BALANCED_MEAN_STACKER_NAME = "probability-stack-mean-balanced"
+    # Kept out of the means: ridge softmax probabilities are under-confident (decision
+    # values sit near [-1, 1]), so averaging them in untempered pulls the mean toward uniform.
+    MEAN_STACKER_EXCLUDE = ("probability-ridgecv", "probability-ridgecv-balanced")
 
     # TODO remove: duplicates the scaler keys in MODELS_DICTIONARY. Keep the
     # (multirocket, hydra) order when replacing it, feature seeds are drawn in it.
@@ -776,6 +779,15 @@ class TSCGlueEnhancedV4(BaseClassifier):
             [fn(X[start : start + batch_size]) for start in range(0, n_samples, batch_size)]
         )
 
+    def _mean_members(self, pool=None) -> list[str]:
+        """Mean members of ``pool`` (default: every stacker), minus its ridge.
+
+        The pool is an argument because ``high`` builds two means from two
+        disjoint-except-``probability-nn`` halves of ``stacking_models``.
+        """
+        pool = self.stacking_models if pool is None else pool
+        return [m for m in pool if m not in self.MEAN_STACKER_EXCLUDE]
+
     def _mean_pools(self) -> dict[str, list[str]]:
         """Mean candidate name -> the stackers it averages, for this preset."""
         if self.preset == "low":
@@ -783,7 +795,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         pools = {self.MEAN_STACKER_NAME: _ENHANCED_PLAIN_STACKERS}
         if self.preset == "high":
             pools[self.BALANCED_MEAN_STACKER_NAME] = _ENHANCED_BALANCED_STACKERS
-        return {name: list(pool) for name, pool in pools.items()}
+        return {name: self._mean_members(pool) for name, pool in pools.items()}
 
     def _predict_proba(self, X):
         return self._served_proba(self._prepare_x(X))
@@ -1478,7 +1490,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         class_idx = {self._label_to_python(c): i for i, c in enumerate(self.classes_)}
         y_idx = np.array([class_idx[self._label_to_python(v)] for v in y])
         rows = np.isfinite(P).all(axis=(0, 2))
-        l1 = [names.index(m) for m in _ENHANCED_BALANCED_STACKERS]
+        l1 = [names.index(m) for m in self._mean_members(_ENHANCED_BALANCED_STACKERS)]
         self.blend_members_ = names
         splits = generate_folds(
             X[rows], y[rows], n_splits=self.k_folds, n_repetitions=1,
