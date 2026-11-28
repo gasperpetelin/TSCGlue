@@ -397,6 +397,27 @@ def test_ridge_stackers_give_softmax_probabilities(name, class_weight):
     np.testing.assert_array_equal(clf.classes_[proba.argmax(axis=1)], clf.predict(X))
 
 
+@pytest.mark.parametrize(
+    ("preset", "expected"),
+    [
+        ("low", {}),
+        ("medium", {"probability-stack-mean": models._ENHANCED_PLAIN_STACKERS}),
+        (
+            "high",
+            {
+                "probability-stack-mean": models._ENHANCED_PLAIN_STACKERS,
+                "probability-stack-mean-balanced": models._ENHANCED_BALANCED_STACKERS,
+            },
+        ),
+    ],
+)
+def test_means_average_every_stacker_in_their_pool(preset, expected):
+    """The means average every stacker of their pool, the ridge stackers included."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        model = TSCGlueClassifier(preset=preset, runs_dir=tmp_dir)
+        assert model._mean_pools() == expected
+
+
 def test_best_preset_serves_blend_head():
     """`best` = high, served through the wmean-T-ll-L2 blend of base and stacker probabilities."""
     X_train, y_train = _make_classification_data(n_per_class=9, n_classes=3, seed=0)

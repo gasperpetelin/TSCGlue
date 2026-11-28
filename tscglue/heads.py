@@ -2,7 +2,7 @@
 
 Names follow ``<method>[-T]-<loss>-<members>``: ``mean``, ``wmean`` (temperature + weights)
 or ``caruana`` (greedy ensemble selection); ``-T`` = every input temperature-scaled; ``ll`` =
-fit by log loss; members ``L1`` (the 4 stackers of the balanced mean), ``L0L1`` (all base
+fit by log loss; members ``L1`` (the 5 stackers of the balanced mean), ``L0L1`` (all base
 models and stackers) or ``L2`` (the heads themselves).
 
 Every head takes member probabilities ``P`` of shape ``(n_members, n_samples, n_classes)``
