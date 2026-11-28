@@ -13,13 +13,11 @@ from tscglue.tabular import (
     NoScaler,
     RareClassSafeLogisticCV,
     RidgeClassifierCVDecisionProba,
-    RidgeClassifierCVIndicator,
     SparseScaler,
 )
 
 HEADS = [
     RidgeClassifierCVDecisionProba,
-    RidgeClassifierCVIndicator,
     AutoSelectKBestClassifier,
     RareClassSafeLogisticCV,
 ]
@@ -182,7 +180,7 @@ def test_mlp_thread_limited_matches_mlp():
     "head, kwargs",
     [
         (RidgeClassifierCVDecisionProba, {"alphas": (0.5, 5.0), "fit_intercept": False}),
-        (RidgeClassifierCVIndicator, {"alphas": (0.5, 5.0), "class_weight": "balanced"}),
+        (RidgeClassifierCVDecisionProba, {"alphas": (0.5, 5.0), "class_weight": "balanced"}),
         (MLPClassifierThreadLimited, {"hidden_layer_sizes": (7,), "max_iter": 7, "alpha": 0.1}),
     ],
 )

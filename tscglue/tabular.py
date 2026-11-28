@@ -50,27 +50,6 @@ class RidgeClassifierCVDecisionProba(RidgeClassifierCV):
         return softmax(scores)
 
 
-@_parent_params_and_n_jobs
-class RidgeClassifierCVIndicator(RidgeClassifierCV):
-    """RidgeClassifierCV whose probabilities are a one-hot indicator of the predicted class."""
-
-    def __init__(self, *, n_jobs=1, **kwargs):
-        super().__init__(**kwargs)
-        self.n_jobs = n_jobs
-
-    def predict_proba(self, X):
-        dists = np.zeros((X.shape[0], len(self.classes_)))
-        with threadpool_limits(limits=None if self.n_jobs == -1 else self.n_jobs):
-            preds = self.predict(X)
-        for i in range(0, X.shape[0]):
-            dists[i, np.where(self.classes_ == preds[i])] = 1
-        return dists
-
-    def fit(self, X, y):
-        with threadpool_limits(limits=None if self.n_jobs == -1 else self.n_jobs):
-            return super().fit(X, y)
-
-
 class AutoSelectKBestClassifier(BaseEstimator, ClassifierMixin):
     def __init__(
         self,

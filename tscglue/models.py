@@ -37,7 +37,6 @@ from tscglue.tabular import (
     NoScaler,
     RareClassSafeLogisticCV,
     RidgeClassifierCVDecisionProba,
-    RidgeClassifierCVIndicator,
     SparseScaler,
 )
 from tscglue.utils import (
@@ -75,13 +74,13 @@ MODELS_DICTIONARY = {
     ),
     "probability-ridgecv": (
         {"probabilities": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVIndicator(
+        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
             alphas=np.logspace(-3, 3, 20), n_jobs=n_jobs
         ),
     ),
     "probability-ridgecv-balanced": (
         {"probabilities": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVIndicator(
+        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
             alphas=np.logspace(-3, 3, 20), class_weight="balanced", n_jobs=n_jobs
         ),
     ),
@@ -421,6 +420,8 @@ class TSCGlueEnhancedV4(BaseClassifier):
 
     MEAN_STACKER_NAME = "probability-stack-mean"
     BALANCED_MEAN_STACKER_NAME = "probability-stack-mean-balanced"
+    # Kept out of the means: ridge softmax probabilities are under-confident (decision
+    # values sit near [-1, 1]), so averaging them in untempered pulls the mean toward uniform.
     MEAN_STACKER_EXCLUDE = ("probability-ridgecv", "probability-ridgecv-balanced")
 
     # TODO remove: duplicates the scaler keys in MODELS_DICTIONARY. Keep the

@@ -20,7 +20,7 @@ from tscglue.models import (
     get_model_v6,
     impute_missing,
 )
-from tscglue.tabular import NoScaler, SparseScaler
+from tscglue.tabular import NoScaler, RidgeClassifierCVDecisionProba, SparseScaler
 from tscglue.utils import FeatureSpec
 
 
@@ -378,6 +378,23 @@ def test_low_preset_serves_its_single_stacker(eval_metric, expected_head):
     assert model.best_model == expected_head
     assert proba.shape == (len(X_test), len(np.unique(y_train)))
     assert np.isfinite(proba).all()
+
+
+@pytest.mark.parametrize(
+    ("name", "class_weight"),
+    [("probability-ridgecv", None), ("probability-ridgecv-balanced", "balanced")],
+)
+def test_ridge_stackers_give_softmax_probabilities(name, class_weight):
+    """The ridge stackers serve softmax probabilities, not a one-hot of the predicted class."""
+    _, clf = get_model_v6(name)
+    assert type(clf) is RidgeClassifierCVDecisionProba
+    assert clf.class_weight == class_weight
+    rng = np.random.default_rng(0)
+    X = rng.random((60, 9))
+    y = np.repeat(["a", "b", "c"], 20)
+    proba = clf.fit(X, y).predict_proba(X)
+    assert not np.isin(proba, (0.0, 1.0)).all()
+    np.testing.assert_array_equal(clf.classes_[proba.argmax(axis=1)], clf.predict(X))
 
 
 def test_best_preset_serves_blend_head():
