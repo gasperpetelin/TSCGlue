@@ -3,9 +3,14 @@
 # TODO import tabular models into this
 
 import inspect
+import threading
+import warnings
+from collections import namedtuple
+from contextlib import contextmanager
 from time import perf_counter
 
 import numpy as np
+import scipy.linalg
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone
 from sklearn.feature_selection import SelectKBest, VarianceThreshold, f_classif
 from sklearn.linear_model import RidgeClassifierCV
@@ -30,6 +35,30 @@ def _parent_params_and_n_jobs(cls):
     return cls
 
 
+_SVDResult = namedtuple("SVDResult", ["U", "S", "Vh"])
+_svd_swap_lock = threading.Lock()
+
+
+def _gesvd(a, full_matrices=True, compute_uv=True, hermitian=False):
+    """``np.linalg.svd`` computed with LAPACK ``gesvd`` instead of ``gesdd``."""
+    out = scipy.linalg.svd(
+        a, full_matrices=full_matrices, compute_uv=compute_uv, lapack_driver="gesvd"
+    )
+    return _SVDResult(*out) if compute_uv else out
+
+
+@contextmanager
+def _numpy_svd_as_gesvd():
+    """Route ``np.linalg.svd`` (which RidgeClassifierCV's GCV calls) through ``_gesvd``."""
+    with _svd_swap_lock:
+        original = np.linalg.svd
+        np.linalg.svd = _gesvd
+        try:
+            yield
+        finally:
+            np.linalg.svd = original
+
+
 @_parent_params_and_n_jobs
 class RidgeClassifierCVDecisionProba(RidgeClassifierCV):
     """RidgeClassifierCV with softmax probabilities and ``n_jobs`` as a BLAS thread budget."""
@@ -40,7 +69,20 @@ class RidgeClassifierCVDecisionProba(RidgeClassifierCV):
 
     def fit(self, X, y):
         with threadpool_limits(limits=None if self.n_jobs == -1 else self.n_jobs):
-            return super().fit(X, y)
+            try:
+                return super().fit(X, y)
+            except np.linalg.LinAlgError as exc:
+                # GCV decomposes X with np.linalg.svd (LAPACK gesdd), which can fail to converge
+                # on rank-deficient X, e.g. stacker inputs whose probabilities sum to 1 per base
+                # model, for some BLAS thread counts (#35). gesvd is slower but converges there,
+                # and gives the same model up to rounding.
+                warnings.warn(
+                    f"RidgeClassifierCV fit failed ({exc}); refitting with LAPACK gesvd.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                with _numpy_svd_as_gesvd():
+                    return super().fit(X, y)
 
     def predict_proba(self, X):
         with threadpool_limits(limits=None if self.n_jobs == -1 else self.n_jobs):
