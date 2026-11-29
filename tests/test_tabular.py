@@ -6,6 +6,7 @@ from sklearn.linear_model import LogisticRegressionCV, RidgeCV
 from sklearn.neural_network import MLPClassifier
 from threadpoolctl import threadpool_info
 
+from tscglue import tabular
 from tscglue.tabular import (
     AutoSelectKBestClassifier,
     ClippedRegressor,
@@ -108,6 +109,35 @@ def test_n_jobs_does_not_change_the_fitted_model(head, n_jobs):
     # allclose, not exact: a different BLAS thread count reorders the reductions.
     np.testing.assert_allclose(
         other.predict_proba(X), baseline.predict_proba(X), rtol=1e-8, atol=1e-10
+    )
+
+
+def test_ridge_refits_with_gesvd_when_svd_does_not_converge(monkeypatch):
+    """A gesdd convergence failure (#35) is retried with gesvd and gives the same model."""
+    X, y = _make_data(n_classes=3)  # more rows than columns, so GCV takes the SVD path
+    expected = RidgeClassifierCVDecisionProba().fit(X, y)
+
+    def svd_does_not_converge(*args, **kwargs):
+        raise np.linalg.LinAlgError("SVD did not converge")
+
+    gesvd_shapes = []
+    real_gesvd = tabular._gesvd
+
+    def spy_gesvd(a, *args, **kwargs):
+        gesvd_shapes.append(a.shape)
+        return real_gesvd(a, *args, **kwargs)
+
+    monkeypatch.setattr(np.linalg, "svd", svd_does_not_converge)
+    monkeypatch.setattr(tabular, "_gesvd", spy_gesvd)
+    with pytest.warns(RuntimeWarning, match="refitting with LAPACK gesvd"):
+        clf = RidgeClassifierCVDecisionProba().fit(X, y)
+
+    # Fails if scikit-learn's GCV stops decomposing X with np.linalg.svd.
+    assert gesvd_shapes, "the refit did not go through gesvd"
+    assert np.linalg.svd is svd_does_not_converge  # restored after the refit
+    assert clf.alpha_ == expected.alpha_
+    np.testing.assert_allclose(
+        clf.predict_proba(X), expected.predict_proba(X), rtol=1e-8, atol=1e-10
     )
 
 
