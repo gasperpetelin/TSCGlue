@@ -238,6 +238,24 @@ def impute_missing(X: np.ndarray) -> np.ndarray:
     return out
 
 
+def duplicate_single_case_classes(X, y) -> tuple[np.ndarray, np.ndarray, list]:
+    """Append a copy of the training case of every class that has exactly one.
+
+    Fold training needs at least 2 cases per class, so that every training part keeps every
+    class. As in AutoGluon's ``augment_rare_classes``, a 1-case class gets one identical copy,
+    and the two copies land in different folds. Returns ``(X, y, duplicated_labels)``, with
+    ``X`` and ``y`` unchanged when no class has a single case.
+    """
+    y = np.asarray(y)
+    labels, counts = np.unique(y, return_counts=True)
+    single = labels[counts == 1]
+    if len(single) == 0:
+        return X, y, []
+    idx = np.flatnonzero(np.isin(y, single))
+    X = np.asarray(X)
+    return np.concatenate([X, X[idx]]), np.concatenate([y, y[idx]]), single.tolist()
+
+
 def get_model_v6(name, seed=None, n_jobs=1, model_dir=None, prepruned_features=False, **kwargs):
     """Returns (DictMultiScaler, classifier) for feature and stacking models."""
     if name not in MODELS_DICTIONARY:
@@ -619,8 +637,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
         self._transform_times: list[dict] = []
         self._probability_columns: list[tuple[int, str, Any]] | None = None
 
-        self._fallback_path: Path = self._model_dir / "fallback.pkl"
-
     # ----------------- missing values -----------------
 
     def _prepare_x(self, X, fit=False):
@@ -705,8 +721,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         Every fold model has to cover all of ``self.classes_``: the OOF matrix and
         the per-model prediction blocks are assembled with one column per class, so
         a model with a narrower ``classes_`` leaves NaN columns behind and cannot be
-        stacked or served. When any model comes back short the stack is abandoned in
-        favour of the fallback.
+        stacked or served. When any model comes back short, fit raises.
         """
         seen = {str(c) for c in np.asarray(classes)}
         return [self._label_to_python(c) for c in self.classes_ if str(c) not in seen]
@@ -803,9 +818,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
     def _served_proba(self, X):
         """Probabilities of the served head for an already-prepared X (see _prepare_x)."""
         batch_size = self._resolve_batch_size(self._batch_for_call)
-        if self._fallback_path.exists():
-            fallback = read_model("fallback", str(self._model_dir))
-            return self._in_batches(fallback.predict_proba, X, batch_size)
         probas = self._predict_proba_per_model_prepared(X, predict_batch_size=batch_size)
         if self.best_model == _ENHANCED_BLEND_HEAD:
             return self.blend_.predict(np.stack([probas[m] for m in self.blend_members_]))
@@ -816,10 +828,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
 
     def _predict(self, X):
         X = self._prepare_x(X)
-        if self._fallback_path.exists():
-            fallback = read_model("fallback", str(self._model_dir))
-            batch_size = self._resolve_batch_size(self._batch_for_call)
-            return self._in_batches(fallback.predict, X, batch_size)
         probas = self._served_proba(X)
         return self.classes_[np.argmax(probas, axis=1)]
 
@@ -1056,27 +1064,13 @@ class TSCGlueEnhancedV4(BaseClassifier):
         if gpu_error:
             raise RuntimeError("GPU feature extraction failed") from gpu_error[0]
 
-    # ----------------- fallback -----------------
-
-    def _fit_fallback(self, X, y, fit_start_time):
-        # Local import: tscglue.fallback imports from this module.
-        from tscglue.fallback import MRHydraET
-
-        log("Falling back to MRHydraET", level=1, start_time=fit_start_time, verbose=self.verbose)
-        fallback = MRHydraET(random_state=self.random_state, n_jobs=self.n_jobs)
-        fallback.fit(X, y)
-        save_model(fallback, "fallback", str(self._model_dir))
-        log(
-            "Fallback model trained successfully", level=1, start_time=fit_start_time,
-            verbose=self.verbose,
-        )
-
     # ----------------- training -----------------
 
     def _fit(self, X, y):
         fit_start = perf_counter()
-        # Everything below, the fallback included, sees the imputed (+ mask) array.
+        # Everything below sees the imputed (+ mask) array, with single cases duplicated.
         X = self._prepare_x(X, fit=True)
+        X, y, duplicated = duplicate_single_case_classes(X, y)
         if self.compute_dtype is None:
             self.compute_dtype = np.asarray(X).dtype
         log(
@@ -1122,16 +1116,14 @@ class TSCGlueEnhancedV4(BaseClassifier):
             verbose=self.verbose,
         )
 
-        _, counts = np.unique(y, return_counts=True)
-        if np.any(counts < 2):
+        if duplicated:
             log(
-                "Some classes have fewer than 2 instances, fold training not possible",
+                f"Duplicated the single training case of {len(duplicated)} classes "
+                f"{duplicated} so that every fold's training part has every class",
                 level=1,
                 start_time=fit_start,
                 verbose=self.verbose,
             )
-            self._fit_fallback(X, y, fit_start)
-            return
 
         if self.cv_splits is None:
             self.cv_splits = []
@@ -1227,18 +1219,15 @@ class TSCGlueEnhancedV4(BaseClassifier):
 
                     missing = self._missing_classes(classes_)
                     if missing:
-                        log(
-                            f"{model_id_result} f-{fold_number} predicts "
-                            f"{len(classes_)}/{self.n_classes_} classes (missing {missing}), "
-                            "stacking not possible",
-                            level=1,
-                            start_time=fit_start,
-                            verbose=self.verbose,
-                        )
                         for pending in futures:
                             pending.cancel()
-                        self._fit_fallback(X, y, fit_start)
-                        return
+                        raise RuntimeError(
+                            f"{model_id_result} fold {fold_number} predicts "
+                            f"{len(classes_)}/{self.n_classes_} classes (missing {missing}): "
+                            "its training part lacks a class, so the models cannot be "
+                            "stacked. fold_method='round-robin' keeps every class in every "
+                            "training part."
+                        )
 
                     new_preds = self.add_probabilities(
                         probas=proba,
@@ -1291,14 +1280,10 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     verbose=self.verbose,
                 )
                 if prob_array is None or np.isnan(prob_array).any():
-                    log(
-                        "NaN values detected in probability array, skipping stacking",
-                        level=2,
-                        start_time=fit_start,
-                        verbose=self.verbose,
+                    raise RuntimeError(
+                        "The base models' out-of-fold probabilities contain NaN, so the "
+                        "stacking models cannot be fitted."
                     )
-                    self._fit_fallback(X, y, fit_start)
-                    return
 
                 save_array(prob_array, "Xt_probabilities", str(self._tmpdir))
 
@@ -1306,11 +1291,10 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     X, y, n_splits=self.k_folds, n_repetitions=1, random_state=stacker_fold_seed,
                     fold_method=self.fold_method,
                 )
-                if not self._fit_stacking_level(
+                self._fit_stacking_level(
                     executor, X, y, self.stacking_models, "probabilities", stacker_splits,
                     level=1, fit_start=fit_start,
-                ):
-                    return
+                )
 
                 log("Fit complete", level=1, start_time=fit_start, verbose=self.verbose)
                 self._select_best_model()
@@ -1334,11 +1318,11 @@ class TSCGlueEnhancedV4(BaseClassifier):
 
     def _fit_stacking_level(
         self, executor, X, y, model_names, feature_name, splits, level, fit_start
-    ) -> bool:
+    ) -> None:
         """Fold-train ``model_names`` on the saved ``Xt_<feature_name>`` array.
 
         Saves each model's OOF probabilities under ``level`` and records its OOF score.
-        Returns False when a fold model misses a class; the fallback is fitted instead.
+        Raises when a fold model misses a class.
         """
         stack_tasks = []
         for model_name in model_names:
@@ -1407,18 +1391,14 @@ class TSCGlueEnhancedV4(BaseClassifier):
 
             missing = self._missing_classes(classes_)
             if missing:
-                log(
-                    f"Stacker {model_id_result} f-{fold_number} predicts "
-                    f"{len(classes_)}/{self.n_classes_} classes (missing {missing}), "
-                    "stacking not possible",
-                    level=1,
-                    start_time=fit_start,
-                    verbose=self.verbose,
-                )
                 for pending in futures:
                     pending.cancel()
-                self._fit_fallback(X, y, fit_start)
-                return False
+                raise RuntimeError(
+                    f"Stacker {model_id_result} fold {fold_number} predicts "
+                    f"{len(classes_)}/{self.n_classes_} classes (missing {missing}): its "
+                    "training part lacks a class. fold_method='round-robin' keeps every "
+                    "class in every training part."
+                )
 
             new_preds = self.add_probabilities(
                 probas=proba,
@@ -1460,7 +1440,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     start_time=fit_start,
                     verbose=self.verbose,
                 )
-        return True
 
     def _select_best_model(self):
         self.best_model = _ENHANCED_SERVED_HEAD[(self.preset, self.eval_metric)]

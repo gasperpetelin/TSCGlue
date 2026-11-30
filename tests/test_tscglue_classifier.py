@@ -15,6 +15,7 @@ from tscglue.models import (
     MODELS_DICTIONARY,
     DictMultiScaler,
     TSCGlueClassifier,
+    duplicate_single_case_classes,
     fold_major,
     get_feature_transformer,
     get_model_v6,
@@ -285,26 +286,41 @@ def test_predict_batch_size_from_constructor_and_per_call():
     assert np.max(np.abs(from_constructor - from_call)) < BATCH_PROBA_ATOL
 
 
-def test_predict_batching_on_fallback_path():
-    """A singleton class forces the fallback, which has its own batching loop."""
+def test_duplicate_single_case_classes():
+    X = np.arange(5 * 2 * 3, dtype=float).reshape(5, 2, 3)
+    y = np.array(["a", "a", "b", "c", "c"])
+    X_dup, y_dup, duplicated = duplicate_single_case_classes(X, y)
+    assert duplicated == ["b"]
+    assert X_dup.shape == (6, 2, 3)
+    assert y_dup.tolist() == ["a", "a", "b", "c", "c", "b"]
+    np.testing.assert_array_equal(X_dup[:5], X)
+    np.testing.assert_array_equal(X_dup[5], X[2])
+
+    keep = [0, 1, 3, 4]
+    X_same, y_same, duplicated = duplicate_single_case_classes(X[keep], y[keep])
+    assert duplicated == []
+    np.testing.assert_array_equal(X_same, X[keep])
+    np.testing.assert_array_equal(y_same, y[keep])
+
+
+def test_single_case_class_is_duplicated_and_stacked():
+    """A class with one training case gets a copy, so the stack is fitted and predicts it."""
     X_train, y_train = _make_classification_data(n_per_class=4, n_classes=3, seed=0)
     X_test, _ = _make_classification_data(n_per_class=4, n_classes=3, seed=1)
-    y_train[-1] = 99  # singleton class -> fold training impossible -> fallback
+    y_train[-1] = 99  # single-case class
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         model = TSCGlueClassifier(
-            random_state=0, k_folds=3, n_jobs=2, preset="medium", n_gpus=0, runs_dir=tmp_dir
+            random_state=0, k_folds=3, n_jobs=2, preset="low", n_gpus=0, runs_dir=tmp_dir
         )
         model.fit(X_train, y_train)
-        assert model._fallback_path.exists(), "expected the fallback to be fitted"
+        proba = model.predict_proba(X_test)
 
-        ref_proba = model.predict_proba(X_test)
-        ref_pred = model.predict(X_test)
-        batched_proba = model.predict_proba(X_test, predict_batch_size=8)
-        batched_pred = model.predict(X_test, predict_batch_size=8)
-
-    assert np.max(np.abs(batched_proba - ref_proba)) < BATCH_PROBA_ATOL
-    assert np.array_equal(batched_pred, ref_pred)
+    assert model.classes_.tolist() == [0, 1, 2, 99]
+    assert model._probability_columns is not None, "the stack was not fitted"
+    assert proba.shape == (len(X_test), 4)
+    assert np.isfinite(proba).all()
+    np.testing.assert_allclose(proba.sum(axis=1), 1.0, atol=1e-6)
 
 
 def test_high_preset_shares_feature_specs():
@@ -476,7 +492,7 @@ def test_unknown_fold_method_raises():
 
 def test_round_robin_fold_method_fits_the_stack():
     """2 cases per class and k_folds=3: round-robin keeps every class in every training
-    part, so the stack is fitted instead of the fallback."""
+    part, so the stack can be fitted."""
     X_train, y_train = _make_classification_data(n_per_class=2, n_classes=6, seed=0)
     X_test, _ = _make_classification_data(n_per_class=2, n_classes=6, seed=1)
 
@@ -486,7 +502,6 @@ def test_round_robin_fold_method_fits_the_stack():
             fold_method="round-robin",
         )
         model.fit(X_train, y_train)
-        assert not model._fallback_path.exists(), "round-robin folds should not need the fallback"
         assert model.predict_proba(X_test).shape == (len(X_test), 6)
 
 
@@ -737,7 +752,6 @@ def test_fit_predict_with_missing_values(mode, mask_channels):
         )
         model.fit(X_train, y_train)
         assert model.mask_channels_ == mask_channels
-        assert not model._fallback_path.exists(), "the stack must run, not the fallback"
 
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
