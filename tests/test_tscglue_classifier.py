@@ -15,7 +15,6 @@ from tscglue.models import (
     MODELS_DICTIONARY,
     DictMultiScaler,
     TSCGlueClassifier,
-    duplicate_single_case_classes,
     fold_major,
     get_feature_transformer,
     get_model_v6,
@@ -284,23 +283,6 @@ def test_predict_batch_size_from_constructor_and_per_call():
             model.predict_proba(X_test, predict_batch_size=0)
 
     assert np.max(np.abs(from_constructor - from_call)) < BATCH_PROBA_ATOL
-
-
-def test_duplicate_single_case_classes():
-    X = np.arange(5 * 2 * 3, dtype=float).reshape(5, 2, 3)
-    y = np.array(["a", "a", "b", "c", "c"])
-    X_dup, y_dup, duplicated = duplicate_single_case_classes(X, y)
-    assert duplicated == ["b"]
-    assert X_dup.shape == (6, 2, 3)
-    assert y_dup.tolist() == ["a", "a", "b", "c", "c", "b"]
-    np.testing.assert_array_equal(X_dup[:5], X)
-    np.testing.assert_array_equal(X_dup[5], X[2])
-
-    keep = [0, 1, 3, 4]
-    X_same, y_same, duplicated = duplicate_single_case_classes(X[keep], y[keep])
-    assert duplicated == []
-    np.testing.assert_array_equal(X_same, X[keep])
-    np.testing.assert_array_equal(y_same, y[keep])
 
 
 def test_single_case_class_is_duplicated_and_stacked():
