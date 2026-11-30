@@ -305,6 +305,32 @@ def test_single_case_class_is_duplicated_and_stacked():
     np.testing.assert_allclose(proba.sum(axis=1), 1.0, atol=1e-6)
 
 
+def test_optimize_for_inference_merges_extra_trees_without_changing_predictions():
+    """Every ExtraTrees model's folds become one forest with all their trees; probabilities
+    stay the same."""
+    X_train, y_train = _make_classification_data(n_per_class=6, n_classes=3, seed=0)
+    X_test, _ = _make_classification_data(n_per_class=4, n_classes=3, seed=1)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        model = TSCGlueClassifier(
+            random_state=0, k_folds=3, n_jobs=2, preset="low", eval_metric="log_loss",
+            n_gpus=0, runs_dir=tmp_dir,
+        )
+        model.fit(X_train, y_train)
+        before = model.predict_proba_per_model(X_test)
+        model.optimize_for_inference(merge_models=True)
+        after = model.predict_proba_per_model(X_test)
+
+        merged = {m.split("_s_")[0]: m for m in model.merged_models_}
+        assert set(merged) == {"quant-etc", "rstsf-random-etc", "probability-et"}
+        _, forest = utils.read_model(merged["quant-etc"], model._model_dir, None, "merged")
+        assert len(forest.estimators_) == 3 * 200  # k_folds x n_estimators, no tree dropped
+
+    assert before.keys() == after.keys()
+    for name in before:
+        np.testing.assert_allclose(after[name], before[name], rtol=0, atol=BATCH_PROBA_ATOL)
+
+
 def test_high_preset_shares_feature_specs():
     """Both heads of each representation must reuse the identical cached feature (same seed)."""
     with tempfile.TemporaryDirectory() as tmp_dir:
