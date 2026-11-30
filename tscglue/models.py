@@ -272,7 +272,10 @@ def get_model_v6(name, seed=None, n_jobs=1, model_dir=None, prepruned_features=F
     return scaler, clf
 
 
-def get_feature_transformer(feature_type: str, seed: int, n_jobs: int = 1, device: str = "cpu"):
+def get_feature_transformer(
+    feature_type: str, seed: int, n_jobs: int = 1, device: str = "cpu", fm_max_channels=None
+):
+    """``fm_max_channels`` caps the channels the foundation models embed (mantis, chronos2)."""
     match feature_type:
         case "multirocket":
             return MultiRocket(n_jobs=n_jobs, random_state=seed)
@@ -287,9 +290,9 @@ def get_feature_transformer(feature_type: str, seed: int, n_jobs: int = 1, devic
                 return HydraTransformerDevice(random_state=seed, device=device)
             return HydraTransformer(n_jobs=n_jobs, random_state=seed)
         case "mantis":
-            return MantisEmbedding(device=device)
+            return MantisEmbedding(device=device, max_channels=fm_max_channels)
         case "chronos2":
-            return Chronos2Embedding(device=device)
+            return Chronos2Embedding(device=device, max_channels=fm_max_channels)
         case "tsfresh":
             return TSFresh(default_fc_parameters="efficient", n_jobs=n_jobs)
         case "rstsf-random":
@@ -332,10 +335,12 @@ def _fit_transform_in_subprocess(
     verbose=0,
     device="cpu",
     variance_filter=False,
+    fm_max_channels=None,
 ):
     X = np.load(X_path, allow_pickle=True)
     transformer = get_feature_transformer(
-        feature_name, seed=feature_seed, n_jobs=n_jobs, device=device
+        feature_name, seed=feature_seed, n_jobs=n_jobs, device=device,
+        fm_max_channels=fm_max_channels,
     )
     if variance_filter:
         transformer = _wrap_variance_filter(transformer)
@@ -369,10 +374,12 @@ def _fit_transform_inline(
     dtype=np.float64,
     device="cpu",
     variance_filter=False,
+    fm_max_channels=None,
 ):
     X = np.load(X_path, allow_pickle=True)
     transformer = get_feature_transformer(
-        feature_name, seed=feature_seed, n_jobs=n_jobs, device=device
+        feature_name, seed=feature_seed, n_jobs=n_jobs, device=device,
+        fm_max_channels=fm_max_channels,
     )
     if variance_filter:
         transformer = _wrap_variance_filter(transformer)
@@ -544,8 +551,16 @@ class TSCGlueEnhancedV4(BaseClassifier):
         fold_method="round-robin",
         n_jobs_per_model=2,
         missing_values="impute_mask",
+        fm_max_channels=10,
     ):
         assert n_gpus in (0, 1, -1), f"n_gpus must be 0, 1, or -1; got {n_gpus}"
+        # Most channels the foundation-model features (mantis, chronos2) embed. Data with more
+        # channels is projected onto this many PCA components over the channel axis, fitted on
+        # the training data; None embeds every channel. Data with fewer channels, univariate
+        # data included, is unchanged.
+        assert fm_max_channels is None or int(fm_max_channels) >= 1, (
+            f"fm_max_channels must be None or at least 1; got {fm_max_channels}"
+        )
         # How NaNs in X are handled, in fit and predict alike:
         # "impute_mask" (default): impute (see impute_missing), then append a 0/1 mask
         #     channel (1 = observed, 0 = imputed) for every channel that had a NaN in the
@@ -576,6 +591,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         super().__init__()
         self.preset = preset
         self.prune_constant = prune_constant
+        self.fm_max_channels = None if fm_max_channels is None else int(fm_max_channels)
 
         if preset == "low":
             self.model_names = list(_ENHANCED_LOW_MODELS)
@@ -958,6 +974,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                         self.verbose,
                         device,
                         self.prune_constant,
+                        getattr(self, "fm_max_channels", None),
                     ),
                 )
             else:
@@ -972,6 +989,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     self.compute_dtype,
                     device,
                     self.prune_constant,
+                    getattr(self, "fm_max_channels", None),
                 )
             _log_feature(ft, t0)
 

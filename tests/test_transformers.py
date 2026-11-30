@@ -61,6 +61,21 @@ def test_fm_multivariate_channel_scaling(make_transformer):
     assert Xt_multi.shape[1] == n_channels * Xt_uni.shape[1]
 
 
+@pytest.mark.parametrize(
+    "embedding", [Chronos2Embedding, MantisEmbedding], ids=["chronos2", "mantis"]
+)
+def test_fm_max_channels_embeds_pca_components(embedding):
+    """With more channels than max_channels, the fitted PCA components are embedded instead."""
+    X = _X(n_samples=10, n_channels=5)
+    per_channel = embedding(include_diff=False).fit_transform(X[:, :1, :]).shape[1]
+    capped = embedding(include_diff=False, max_channels=2).fit(X)
+    assert capped.channel_pca_.n_components_ == 2
+    _check(capped.transform(X), 10)
+    assert capped.transform(X).shape[1] == 2 * per_channel
+    # new data goes through the PCA fitted on the training data
+    assert capped.transform(X[:4]).shape == (4, 2 * per_channel)
+
+
 def test_weasel_multivariate():
     X = _X(n_samples=10, n_channels=3, n_timepoints=16)
     transformer = WEASELTransformerV2Unsupervised(
