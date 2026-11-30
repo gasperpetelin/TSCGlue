@@ -1655,6 +1655,10 @@ class TSCGlueEnhancedV4(BaseClassifier):
                         fold,
                     )
                 )
+        # Merged models are the longest tasks: start them first, as at level 0.
+        stack_tasks = [t for t in stack_tasks if t[5] == MERGED_FOLD] + [
+            t for t in stack_tasks if t[5] != MERGED_FOLD
+        ]
 
         label = "stacking" if level == 1 else "meta-stacking"
         log(
@@ -1781,15 +1785,16 @@ class TSCGlueEnhancedV4(BaseClassifier):
         Parameters
         ----------
         merge_models : bool, default=True
-            Replace the fold models of every ExtraTrees model (base models and stackers) by a
-            single ``ExtraTreesClassifier`` holding all of their trees; no tree is dropped. A
-            forest's probability is the mean of its trees' probabilities and every fold has the
-            same number of trees, so the merged forest gives the mean over the folds, as before,
-            up to floating-point summation order. Each such model is then loaded, given its
-            test features and predicted once instead of once per fold, and its fold files are
-            replaced by the merged one. The merged forest keeps the folds' ``n_jobs``. Models
-            whose folds do not all use ``NoScaler``, or disagree on classes, features or tree
-            count, are left as they are. The models merged so far are in ``merged_models_``.
+            Replace the fold models of every forest model, ExtraTrees and RandomForest, at
+            every level (base models and stackers), by a single forest holding all of their
+            trees; no tree is dropped. A forest's probability is the mean of its trees'
+            probabilities and every fold has the same number of trees, so the merged forest
+            gives the mean over the folds, as before, up to floating-point summation order.
+            Each such model is then loaded, given its features and predicted once instead of
+            once per fold, and its fold files are replaced by the merged one. The merged forest
+            keeps the folds' ``n_jobs``. Models whose folds do not all use ``NoScaler``, or
+            disagree on classes, features or tree count, are left as they are. The models
+            merged so far are in ``merged_models_``.
         """
         self._check_is_fitted()
         if merge_models:
@@ -1799,24 +1804,25 @@ class TSCGlueEnhancedV4(BaseClassifier):
                 for spec in self.model_specs
             ] + [(name, self.k_folds) for name in self.stacking_models]
             for model_id, n_folds in models:
-                if model_id not in merged and self._merge_extra_trees(model_id, n_folds):
+                if model_id not in merged and self._merge_forests(model_id, n_folds):
                     merged.add(model_id)
             self.merged_models_ = merged
             log(
-                f"Merged the fold models of {len(merged)} ExtraTrees models: {sorted(merged)}",
+                f"Merged the fold models of {len(merged)} forest models: {sorted(merged)}",
                 level=1,
                 verbose=self.verbose,
             )
         return self
 
-    def _merge_extra_trees(self, model_id: str, n_folds: int) -> bool:
+    def _merge_forests(self, model_id: str, n_folds: int) -> bool:
         """Save ``model_id``'s fold forests as one forest; False if they cannot be merged."""
         folds = [read_model(model_id, self._model_dir, None, fold) for fold in range(n_folds)]
         scalers = [scaler for scaler, _ in folds]
         forests = [clf for _, clf in folds]
         first = forests[0]
         mergeable = (
-            all(type(f) is ExtraTreesClassifier for f in forests)
+            type(first) in (ExtraTreesClassifier, RandomForestClassifier)
+            and all(type(f) is type(first) for f in forests)
             # NoScaler blocks make every fold's transform the same concatenation
             and all(isinstance(s, NoScaler) for sc in scalers for s in sc.scalers_.values())
             and all(
