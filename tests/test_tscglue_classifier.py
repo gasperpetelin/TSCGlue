@@ -308,8 +308,9 @@ def test_single_case_class_is_duplicated_and_stacked():
 def test_optimize_for_inference_merges_forests_without_changing_predictions():
     """Every ExtraTrees and RandomForest model's folds become one forest with all their trees;
     probabilities stay the same."""
-    X_train, y_train = _make_classification_data(n_per_class=6, n_classes=3, seed=0)
-    X_test, _ = _make_classification_data(n_per_class=4, n_classes=3, seed=1)
+    # Coffee, like the other medium tests: the logistic stackers' own 5-fold CV needs at least
+    # 5 cases of some class in every stacker training part.
+    X_train, y_train, X_test, _ = utils.load_dataset("Coffee")
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         model = TSCGlueClassifier(

@@ -395,11 +395,18 @@ def _load_feature_dict_v10(directory, feature_specs):
     return feature_dict
 
 
-def _predict_one_model_v10(model_id, model_name, directory, feature_specs, model_dir, fold):
-    """Prediction function - loads model from disk, loads data via read_array."""
+def _predict_one_model_v10(
+    model_id, model_name, directory, feature_specs, model_dir, fold, n_jobs=None
+):
+    """Prediction function - loads model from disk, loads data via read_array.
+
+    ``n_jobs``, if given, replaces the model's own ``n_jobs`` for this prediction.
+    """
     feature_dict = _load_feature_dict_v10(directory, feature_specs)
 
     scaler, clf = read_model(model_id, model_dir, None, fold)
+    if n_jobs is not None:
+        clf.n_jobs = n_jobs
     start_predict = perf_counter()
 
     proba = clf.predict_proba(scaler.transform(feature_dict))
@@ -1557,11 +1564,10 @@ class TSCGlueEnhancedV4(BaseClassifier):
                             fold,
                         )
                     )
-            # A merged model holds the trees of all its folds, so it is the longest task:
-            # start the merged ones first.
             merged_tasks = [t for t in tasks if t[5] == MERGED_FOLD]
-            tasks = merged_tasks + fold_major(
-                [t for t in tasks if t[5] != MERGED_FOLD], fold_index=5
+            tasks = fold_major([t for t in tasks if t[5] != MERGED_FOLD], fold_index=5)
+            predictions.extend(
+                self._predict_merged(merged_tasks, level=0, predict_start=predict_start)
             )
 
             log(
@@ -1655,10 +1661,9 @@ class TSCGlueEnhancedV4(BaseClassifier):
                         fold,
                     )
                 )
-        # Merged models are the longest tasks: start them first, as at level 0.
-        stack_tasks = [t for t in stack_tasks if t[5] == MERGED_FOLD] + [
-            t for t in stack_tasks if t[5] != MERGED_FOLD
-        ]
+        merged_tasks = [t for t in stack_tasks if t[5] == MERGED_FOLD]
+        stack_tasks = [t for t in stack_tasks if t[5] != MERGED_FOLD]
+        predictions = self._predict_merged(merged_tasks, level=level, predict_start=predict_start)
 
         label = "stacking" if level == 1 else "meta-stacking"
         log(
@@ -1669,7 +1674,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
             verbose=self.verbose,
         )
 
-        predictions = []
         futures = {executor.submit(_predict_one_model_v10, *t): t for t in stack_tasks}
         for future in as_completed(futures):
             task = futures[future]
@@ -1777,6 +1781,30 @@ class TSCGlueEnhancedV4(BaseClassifier):
             return [MERGED_FOLD]
         return range(n_folds)
 
+    def _predict_merged(self, tasks, level: int, predict_start) -> list[dict]:
+        """Predict merged forests in this process, one at a time, each with all ``n_jobs``.
+
+        A merged forest holds the trees of all its folds. In a worker it would run on that
+        worker's ``n_jobs_per_model`` threads, a fraction of the budget the folds shared, so
+        it is predicted here with the whole budget before the fold models go to the workers.
+        """
+        predictions = []
+        for task in tasks:
+            try:
+                proba, classes_, predict_dur, model_id = _predict_one_model_v10(
+                    *task, n_jobs=self.n_jobs
+                )
+            except Exception as e:
+                raise RuntimeError(f"Prediction failed for merged {task[0]}: {e}") from e
+            log(
+                f"Predicted merged {model_id} in {predict_dur:.4f}s ({self.n_jobs} threads)",
+                level=2,
+                start_time=predict_start,
+                verbose=self.verbose,
+            )
+            predictions.extend(self.add_probabilities(proba, classes_, model_id, level=level))
+        return predictions
+
     def optimize_for_inference(self, *, merge_models: bool = True):
         """Rewrite the fitted models so that prediction is cheaper, without changing it.
 
@@ -1791,10 +1819,11 @@ class TSCGlueEnhancedV4(BaseClassifier):
             probabilities and every fold has the same number of trees, so the merged forest
             gives the mean over the folds, as before, up to floating-point summation order.
             Each such model is then loaded, given its features and predicted once instead of
-            once per fold, and its fold files are replaced by the merged one. The merged forest
-            keeps the folds' ``n_jobs``. Models whose folds do not all use ``NoScaler``, or
-            disagree on classes, features or tree count, are left as they are. The models
-            merged so far are in ``merged_models_``.
+            once per fold, and its fold files are replaced by the merged one. At predict time
+            the merged forests run in the main process, one at a time, each with all
+            ``n_jobs`` threads, before the other models' folds go to the workers. Models whose
+            folds do not all use ``NoScaler``, or disagree on classes, features or tree count,
+            are left as they are. The models merged so far are in ``merged_models_``.
         """
         self._check_is_fitted()
         if merge_models:
