@@ -1,7 +1,33 @@
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.decomposition import PCA
 
 from tscglue.utils import require_torch as _require_torch
+
+
+def _fit_channel_pca(X, max_channels):
+    """PCA over the channel axis of ``X``, or None if it has at most ``max_channels`` channels.
+
+    Every time point of every case is one observation and every channel one variable, as in
+    the ``MultichannelProjector`` adapter (``mantis.adapters``) of the Mantis paper.
+    """
+    X = np.asarray(X)
+    n_channels = X.shape[1]
+    if max_channels is None or n_channels <= max_channels:
+        return None
+    flat = np.swapaxes(X, 1, 2).reshape(-1, n_channels)
+    return PCA(n_components=max_channels, svd_solver="full").fit(flat)
+
+
+def _project_channels(pca, X):
+    """``X`` with its channels replaced by the ``pca`` components; ``X`` itself if no ``pca``."""
+    if pca is None:
+        return X
+    X = np.asarray(X)
+    n_cases, n_channels, n_timepoints = X.shape
+    flat = np.swapaxes(X, 1, 2).reshape(-1, n_channels)
+    projected = pca.transform(flat).reshape(n_cases, n_timepoints, -1)
+    return np.ascontiguousarray(np.swapaxes(projected, 1, 2))
 
 
 class Chronos2Embedding(BaseEstimator, TransformerMixin):
@@ -9,6 +35,10 @@ class Chronos2Embedding(BaseEstimator, TransformerMixin):
 
     Chronos-2 (decoder-only): [REG] at [-2]
     Chronos-Bolt (encoder-decoder): [REG] at [-1]
+
+    Each channel is embedded separately. With ``max_channels`` set, data with more channels is
+    first projected onto ``max_channels`` PCA components over the channel axis, fitted in
+    ``fit`` (see ``_fit_channel_pca``).
     """
 
     def __init__(
@@ -18,12 +48,14 @@ class Chronos2Embedding(BaseEstimator, TransformerMixin):
         device="cpu",
         include_diff=True,
         verbose=False,
+        max_channels=None,
     ):
         self.model_id = model_id
         self.batch_size = batch_size
         self.device = device
         self.include_diff = include_diff
         self.verbose = verbose
+        self.max_channels = max_channels
         self._pipeline = None
 
     @property
@@ -49,6 +81,7 @@ class Chronos2Embedding(BaseEstimator, TransformerMixin):
         return state
 
     def fit(self, X, y=None):
+        self.channel_pca_ = _fit_channel_pca(X, self.max_channels)
         return self
 
     def _embed_channel(self, X):
@@ -78,6 +111,8 @@ class Chronos2Embedding(BaseEstimator, TransformerMixin):
         return np.hstack([self._embed_channel(X[:, i : i + 1, :]) for i in range(X.shape[1])])
 
     def transform(self, X):
+        # getattr: transformers pickled before max_channels existed have no channel_pca_
+        X = _project_channels(getattr(self, "channel_pca_", None), X)
         emb = self._embed(X)
         if self.include_diff:
             diff_emb = self._embed(np.diff(X, axis=-1))
@@ -86,11 +121,17 @@ class Chronos2Embedding(BaseEstimator, TransformerMixin):
 
 
 class MantisEmbedding(BaseEstimator, TransformerMixin):
-    """Extracts MantisV2 frozen embeddings (256d). Resizes input to 512 timesteps."""
+    """Extracts MantisV2 frozen embeddings (256d). Resizes input to 512 timesteps.
 
-    def __init__(self, device="cpu", include_diff=True):
+    Each channel is embedded separately. With ``max_channels`` set, data with more channels is
+    first projected onto ``max_channels`` PCA components over the channel axis, fitted in
+    ``fit`` (see ``_fit_channel_pca``).
+    """
+
+    def __init__(self, device="cpu", include_diff=True, max_channels=None):
         self.device = device
         self.include_diff = include_diff
+        self.max_channels = max_channels
         self._model = None
 
     def __getstate__(self):
@@ -99,6 +140,7 @@ class MantisEmbedding(BaseEstimator, TransformerMixin):
         return state
 
     def fit(self, X, y=None):
+        self.channel_pca_ = _fit_channel_pca(X, self.max_channels)
         return self
 
     def _get_model(self):
@@ -125,6 +167,8 @@ class MantisEmbedding(BaseEstimator, TransformerMixin):
         return np.hstack([self._embed_channel(X[:, i : i + 1, :]) for i in range(X.shape[1])])
 
     def transform(self, X):
+        # getattr: transformers pickled before max_channels existed have no channel_pca_
+        X = _project_channels(getattr(self, "channel_pca_", None), X)
         emb = self._embed(X)
         if self.include_diff:
             diff_emb = self._embed(np.diff(X, axis=-1))
