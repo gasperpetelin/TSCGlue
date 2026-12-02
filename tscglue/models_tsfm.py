@@ -85,12 +85,33 @@ class Chronos2Embedding(BaseEstimator, TransformerMixin):
         return emb
 
 
-class MantisEmbedding(BaseEstimator, TransformerMixin):
-    """Extracts MantisV2 frozen embeddings (256d). Resizes input to 512 timesteps."""
+MANTIS_OUTPUT_TOKENS = ("combined", "cls_token", "mean_token")
 
-    def __init__(self, device="cpu", include_diff=True):
+
+class MantisEmbedding(BaseEstimator, TransformerMixin):
+    """Extracts MantisV2 frozen embeddings per channel. Resizes input to 512 timesteps.
+
+    The defaults (3rd transformer layer, [CLS] token + patch-token mean) follow the MantisV2
+    paper's setting for frozen features (arXiv 2602.17868).
+
+    Parameters
+    ----------
+    device : str, default="cpu"
+    include_diff : bool, default=True
+        Also embed the first difference of each channel.
+    layer : int, default=2
+        Transformer layer whose output is used, 0-based (0 to 5); negative values count from
+        the end (-1 is the last layer). The layers after it are removed, so they are not run.
+    output_token : {"combined", "cls_token", "mean_token"}, default="combined"
+        "cls_token": the [CLS] token (256 values); "mean_token": the mean of the patch tokens
+        (256); "combined": both concatenated (512).
+    """
+
+    def __init__(self, device="cpu", include_diff=True, layer=2, output_token="combined"):
         self.device = device
         self.include_diff = include_diff
+        self.layer = layer
+        self.output_token = output_token
         self._model = None
 
     def __getstate__(self):
@@ -106,7 +127,20 @@ class MantisEmbedding(BaseEstimator, TransformerMixin):
             from mantis.architecture import MantisV2
             from mantis.trainer import MantisTrainer
 
-            network = MantisV2(device=self.device).from_pretrained("paris-noah/MantisV2")
+            if self.output_token not in MANTIS_OUTPUT_TOKENS:
+                raise ValueError(
+                    f"output_token must be one of {MANTIS_OUTPUT_TOKENS}, got {self.output_token!r}"
+                )
+            network = MantisV2(device=self.device, output_token=self.output_token).from_pretrained(
+                "paris-noah/MantisV2"
+            )
+            n_layers = len(network.transf_unit.transformer.layers)
+            if not -n_layers <= self.layer < n_layers:
+                raise ValueError(
+                    f"layer must be in [{-n_layers}, {n_layers - 1}], got {self.layer!r}"
+                )
+            network.return_transf_layer = self.layer % n_layers
+            network.remove_transf_layers()
             self._model = MantisTrainer(device=self.device, network=network)
         return self._model
 

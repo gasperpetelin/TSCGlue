@@ -61,6 +61,18 @@ def test_fm_multivariate_channel_scaling(make_transformer):
     assert Xt_multi.shape[1] == n_channels * Xt_uni.shape[1]
 
 
+def test_mantis_layer_and_output_token():
+    X = _X(n_samples=5)
+    default = MantisEmbedding(include_diff=False).fit_transform(X)
+    last_cls = MantisEmbedding(include_diff=False, layer=-1, output_token="cls_token")
+    last_cls = last_cls.fit_transform(X)
+    _check(default, len(X))
+    _check(last_cls, len(X))
+    assert default.shape[1] == 512  # layer 3: [CLS] + patch-token mean
+    assert last_cls.shape[1] == 256  # layer 6: [CLS]
+    assert not np.allclose(default[:, :256], last_cls)  # a different layer's [CLS]
+
+
 def test_weasel_multivariate():
     X = _X(n_samples=10, n_channels=3, n_timepoints=16)
     transformer = WEASELTransformerV2Unsupervised(
