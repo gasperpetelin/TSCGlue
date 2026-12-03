@@ -544,6 +544,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         fold_method="round-robin",
         n_jobs_per_model=2,
         missing_values="impute_mask",
+        save_trace=False,
     ):
         assert n_gpus in (0, 1, -1), f"n_gpus must be 0, 1, or -1; got {n_gpus}"
         # How NaNs in X are handled, in fit and predict alike:
@@ -597,7 +598,17 @@ class TSCGlueEnhancedV4(BaseClassifier):
         # threads (at most n_jobs): fewer models in RAM at once on the same cores.
         self.n_jobs_per_model = int(n_jobs_per_model)
         self.n_gpus = int(n_gpus)
-        self.keep_features = False
+        # save_trace=True keeps the intermediate files in the run folder instead of deleting
+        # them (for debugging and offline stacker/blend experiments):
+        #   features_training/: X, y, the transform of every feature block (Xt_*), the
+        #       out-of-fold probabilities of every base model and stacker (pred_*) and the
+        #       stacking matrix (Xt_probabilities); see get_oof_predictions.
+        #   predict_<i>/ (one per predict pass, or per batch with predict_batch_size):
+        #       the test transforms (features_inference/), the stacking matrix (features/)
+        #       and the test probabilities of every base model and stacker (pred_*).
+        # The feature transforms can take several GB per run; cleanup() deletes everything.
+        self.save_trace = save_trace
+        self._n_predict_traces = 0
         self.verbose = int(verbose)
         self.n_repetitions = int(n_repetitions)
         self.compute_dtype = np.dtype(compute_dtype) if compute_dtype is not None else None
@@ -1302,7 +1313,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     self._fit_blend_head(X, y, fit_start)
 
         finally:
-            if not self.keep_features and self._tmpdir and self._tmpdir.exists():
+            if not self.save_trace and self._tmpdir and self._tmpdir.exists():
                 cleanup_start = perf_counter()
                 shutil.rmtree(self._tmpdir)
                 log(
@@ -1312,7 +1323,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     verbose=self.verbose,
                 )
                 self._tmpdir = None
-            if self.keep_features and self._tmpdir:
+            if self.save_trace and self._tmpdir:
                 self.features_training_dir_ = str(self._tmpdir)
             log("Executor shutdown complete", level=2, start_time=fit_start, verbose=self.verbose)
 
@@ -1487,15 +1498,15 @@ class TSCGlueEnhancedV4(BaseClassifier):
         d = getattr(self, "features_training_dir_", None) or (
             str(self._tmpdir) if self._tmpdir else None
         )
-        if not self.keep_features or not d or not os.path.exists(d):
+        if not self.save_trace or not d or not os.path.exists(d):
             raise RuntimeError(
-                f"Not available. Set keep_features=True before fitting. keep_features={self.keep_features}, dir={d}"
+                f"Not available. Set save_trace=True before fitting. "
+                f"save_trace={self.save_trace}, dir={d}"
             )
         return d
 
-    # TODO unreachable: needs keep_features=True, which __init__ never sets. Either
-    # expose keep_features or drop this, _get_training_dir and the polars import.
     def get_oof_predictions(self) -> pl.DataFrame:
+        """Out-of-fold probabilities of every base model and stacker (needs save_trace=True)."""
         d = self._get_training_dir()
         frames = []
         for f in sorted(os.listdir(d)):
@@ -1519,10 +1530,15 @@ class TSCGlueEnhancedV4(BaseClassifier):
         """One full pass of the predict pipeline over ``X``.
 
         Batch-local: ``predictions`` holds row indices relative to ``X``, and the feature
-        files are removed before returning.
+        files are removed before returning (kept in ``predict_<i>/`` with ``save_trace``).
         """
-        features_infer = self._base_dir / "features_inference"
-        features_stack = self._base_dir / "features"
+        if self.save_trace:  # kept, one folder per pass so passes do not overwrite each other
+            trace_dir = self._base_dir / f"predict_{self._n_predict_traces}"
+            self._n_predict_traces += 1
+        else:
+            trace_dir = self._base_dir
+        features_infer = trace_dir / "features_inference"
+        features_stack = trace_dir / "features"
 
         os.makedirs(features_infer, exist_ok=True)
         self._tmpdir = features_infer
@@ -1586,7 +1602,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
             )
 
             # ---- build stacking matrix ----
-            if features_infer.exists():
+            if not self.save_trace and features_infer.exists():
                 shutil.rmtree(features_infer)
             os.makedirs(features_stack, exist_ok=True)
             self._tmpdir = features_stack
@@ -1619,12 +1635,20 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     n_samples=X.shape[0],
                     probability_columns=cols,
                 )
+                if self.save_trace:  # same layout as the out-of-fold files of fit
+                    classes = [self._label_to_python(c) for c in self.classes_]
+                    save_array(out[model_id], f"pred_{model_id}", str(trace_dir))
+                    save_array(
+                        np.array([level] + classes, dtype=object), f"pred_{model_id}_meta",
+                        str(trace_dir),
+                    )
             return out
 
         finally:
-            for d in (features_infer, features_stack):
-                if d.exists():
-                    shutil.rmtree(d)
+            if not self.save_trace:
+                for d in (features_infer, features_stack):
+                    if d.exists():
+                        shutil.rmtree(d)
             self._tmpdir = None
 
     def _predict_stacking_level(
