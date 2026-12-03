@@ -4,6 +4,7 @@ import dataclasses
 import pickle
 import tempfile
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -283,6 +284,31 @@ def test_predict_batch_size_from_constructor_and_per_call():
             model.predict_proba(X_test, predict_batch_size=0)
 
     assert np.max(np.abs(from_constructor - from_call)) < BATCH_PROBA_ATOL
+
+
+def test_save_trace_keeps_transforms_and_predictions():
+    """save_trace keeps the transforms and every model's out-of-fold and test probabilities."""
+    X_train, y_train = _make_classification_data(n_per_class=4, n_classes=3, seed=0)
+    X_test, _ = _make_classification_data(n_per_class=4, n_classes=3, seed=1)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        model = TSCGlueClassifier(
+            random_state=0, k_folds=3, n_jobs=2, preset="low", n_gpus=0, runs_dir=tmp_dir,
+            save_trace=True,
+        )
+        model.fit(X_train, y_train)
+        per_model = model.predict_proba_per_model(X_test)
+        train_dir = Path(model.features_training_dir_)
+        predict_dir = model._base_dir / "predict_0"
+        transforms = {p.name for p in train_dir.glob("Xt_*.npy")} - {"Xt_probabilities.npy"}
+        assert transforms
+        test_transforms = {p.name for p in (predict_dir / "features_inference").glob("Xt_*.npy")}
+        assert test_transforms == transforms
+        model_ids = [spec.get_model_id() for spec in model.model_specs] + model.stacking_models
+        for name in model_ids:
+            assert (train_dir / f"pred_{name}.npy").exists(), name
+            saved = np.load(predict_dir / f"pred_{name}.npy")
+            np.testing.assert_array_equal(saved, per_model[name])
+        assert len(model.get_oof_predictions()) == len(X_train)
 
 
 def test_single_case_class_is_duplicated_and_stacked():
