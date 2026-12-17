@@ -53,10 +53,13 @@ def test_transformer_shape(make_transformer, n_channels):
 
 @pytest.mark.parametrize("make_transformer", FM_TRANSFORMERS)
 def test_fm_multivariate_channel_scaling(make_transformer):
+    """The "concat" path embeds every channel on its own (the "budget" default: see
+    test_multivariate_budget.py)."""
     n_channels = 3
     X = _X(n_samples=10, n_channels=n_channels)
     Xt_uni = make_transformer().fit(X[:, :1, :]).transform(X[:, :1, :])
-    Xt_multi = make_transformer().fit(X).transform(X)
+    multi = make_transformer().set_params(multivariate="concat")
+    Xt_multi = multi.fit(X).transform(X)
     _check(Xt_multi, X.shape[0])
     assert Xt_multi.shape[1] == n_channels * Xt_uni.shape[1]
 

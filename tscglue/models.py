@@ -272,7 +272,13 @@ def get_model_v6(name, seed=None, n_jobs=1, model_dir=None, prepruned_features=F
     return scaler, clf
 
 
-def get_feature_transformer(feature_type: str, seed: int, n_jobs: int = 1, device: str = "cpu"):
+def get_feature_transformer(
+    feature_type: str,
+    seed: int,
+    n_jobs: int = 1,
+    device: str = "cpu",
+    n_mask_channels: int = 0,
+):
     match feature_type:
         case "multirocket":
             return MultiRocket(n_jobs=n_jobs, random_state=seed)
@@ -287,9 +293,9 @@ def get_feature_transformer(feature_type: str, seed: int, n_jobs: int = 1, devic
                 return HydraTransformerDevice(random_state=seed, device=device)
             return HydraTransformer(n_jobs=n_jobs, random_state=seed)
         case "mantis":
-            return MantisEmbedding(device=device)
+            return MantisEmbedding(device=device, n_mask_channels=n_mask_channels)
         case "chronos2":
-            return Chronos2Embedding(device=device)
+            return Chronos2Embedding(device=device, n_mask_channels=n_mask_channels)
         case "tsfresh":
             return TSFresh(default_fc_parameters="efficient", n_jobs=n_jobs)
         case "rstsf-random":
@@ -332,10 +338,15 @@ def _fit_transform_in_subprocess(
     verbose=0,
     device="cpu",
     variance_filter=False,
+    n_mask_channels=0,
 ):
     X = np.load(X_path, allow_pickle=True)
     transformer = get_feature_transformer(
-        feature_name, seed=feature_seed, n_jobs=n_jobs, device=device
+        feature_name,
+        seed=feature_seed,
+        n_jobs=n_jobs,
+        device=device,
+        n_mask_channels=n_mask_channels,
     )
     if variance_filter:
         transformer = _wrap_variance_filter(transformer)
@@ -369,10 +380,15 @@ def _fit_transform_inline(
     dtype=np.float64,
     device="cpu",
     variance_filter=False,
+    n_mask_channels=0,
 ):
     X = np.load(X_path, allow_pickle=True)
     transformer = get_feature_transformer(
-        feature_name, seed=feature_seed, n_jobs=n_jobs, device=device
+        feature_name,
+        seed=feature_seed,
+        n_jobs=n_jobs,
+        device=device,
+        n_mask_channels=n_mask_channels,
     )
     if variance_filter:
         transformer = _wrap_variance_filter(transformer)
@@ -969,6 +985,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                         self.verbose,
                         device,
                         self.prune_constant,
+                        len(getattr(self, "mask_channels_", [])),
                     ),
                 )
             else:
@@ -983,6 +1000,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     self.compute_dtype,
                     device,
                     self.prune_constant,
+                    len(getattr(self, "mask_channels_", [])),
                 )
             _log_feature(ft, t0)
 
