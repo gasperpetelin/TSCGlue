@@ -18,6 +18,8 @@ they match bit-for-bit; this pins compatibility to the installed aeon version.
 
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor
@@ -98,8 +100,14 @@ class DrCIFExtractor(TransformerMixin, BaseEstimator):
 
     def _features(self):
         """DrCIF's per-interval feature set: catch22 + 7 summary statistics."""
+        # aeon 1.7 removed Catch22's use_pycatch22 argument
+        catch22_kwargs = (
+            {"use_pycatch22": self.use_pycatch22}
+            if "use_pycatch22" in inspect.signature(Catch22.__init__).parameters
+            else {}
+        )
         return [
-            Catch22(outlier_norm=True, use_pycatch22=self.use_pycatch22),
+            Catch22(outlier_norm=True, **catch22_kwargs),
             row_mean,
             row_std,
             row_slope,
