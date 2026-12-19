@@ -197,9 +197,20 @@ class AutoSelectKBestClassifier(BaseEstimator, ClassifierMixin):
         return self.classifier_.predict_proba(X)
 
 
+# Folds of LogisticRegressionCV's search over C (its default). Its StratifiedKFold refuses to
+# split when every class has fewer cases than this.
+LOGISTIC_CV_FOLDS = 5
+
+
 class RareClassSafeLogisticCV(BaseEstimator, ClassifierMixin):
-    """Logistic regression (CV over C) that survives singleton classes; ``n_jobs`` is a BLAS
-    thread budget."""
+    """Logistic regression (CV over C) that survives small classes; ``n_jobs`` is a BLAS
+    thread budget.
+
+    C is chosen by LogisticRegressionCV with ``LOGISTIC_CV_FOLDS``-fold stratified CV. When
+    that CV cannot run (a class with a single case, or every class with fewer than
+    ``LOGISTIC_CV_FOLDS`` cases, e.g. 4 + 4 + 4), a plain LogisticRegression with
+    ``C=fixed_C`` is fitted instead.
+    """
 
     def __init__(
         self, Cs=10, fixed_C=1.0, solver="lbfgs", max_iter=1000, class_weight=None, n_jobs=1
@@ -214,9 +225,10 @@ class RareClassSafeLogisticCV(BaseEstimator, ClassifierMixin):
     def fit(self, X, y):
         from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
 
-        min_count = int(np.unique(y, return_counts=True)[1].min())
-        if min_count < 2:
-            # A singleton class would make the internal CV crash; skip it.
+        counts = np.unique(y, return_counts=True)[1]
+        if counts.min() < 2 or counts.max() < LOGISTIC_CV_FOLDS:
+            # The internal CV would crash on a singleton class, and StratifiedKFold raises
+            # when every class has fewer cases than folds; skip the search over C.
             self.estimator_ = LogisticRegression(
                 C=self.fixed_C,
                 solver=self.solver,
@@ -224,9 +236,10 @@ class RareClassSafeLogisticCV(BaseEstimator, ClassifierMixin):
                 class_weight=self.class_weight,
             )
         else:
-            # Identical to the original stacker: default cv=5, multinomial.
+            # Identical to the original stacker: cv=5 (the default), multinomial.
             self.estimator_ = LogisticRegressionCV(
                 Cs=self.Cs,
+                cv=LOGISTIC_CV_FOLDS,
                 solver=self.solver,
                 max_iter=self.max_iter,
                 class_weight=self.class_weight,

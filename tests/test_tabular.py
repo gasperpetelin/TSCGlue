@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from sklearn.base import clone
 from sklearn.feature_selection import f_classif
-from sklearn.linear_model import LogisticRegressionCV, RidgeCV
+from sklearn.linear_model import LogisticRegression, LogisticRegressionCV, RidgeCV
 from sklearn.neural_network import MLPClassifier
 from threadpoolctl import threadpool_info
 
@@ -155,6 +155,30 @@ def test_logisticcv_fits_under_the_blas_limit(monkeypatch):
     RareClassSafeLogisticCV(Cs=3, n_jobs=1).fit(X, y)
 
     assert seen == [{1}]
+
+
+def test_logisticcv_falls_back_when_every_class_is_below_the_cv_folds():
+    # 4 + 4 + 4 cases (StandWalkJump's training set): 5-fold StratifiedKFold refuses to split.
+    X, y = _make_data(n_classes=3, n_per_class=tabular.LOGISTIC_CV_FOLDS - 1)
+    clf = RareClassSafeLogisticCV(Cs=3, n_jobs=1).fit(X, y)
+
+    assert type(clf.estimator_) is LogisticRegression
+    assert clf.estimator_.C == clf.fixed_C
+    proba = clf.predict_proba(X)
+    assert proba.shape == (len(y), 3)
+    np.testing.assert_allclose(proba.sum(axis=1), 1.0)
+
+
+@pytest.mark.parametrize("counts", [(1, 9), (4, 4, 5), (2, 2, 9)])
+def test_logisticcv_keeps_or_skips_the_search_over_c_as_before(counts):
+    # A singleton class skips the search; otherwise one class with >= 5 cases is enough.
+    X, _ = _make_data(n_classes=len(counts), n_per_class=max(counts))
+    y = np.repeat(np.arange(len(counts)), max(counts))
+    rows = np.concatenate([np.flatnonzero(y == k)[:n] for k, n in enumerate(counts)])
+    clf = RareClassSafeLogisticCV(Cs=3, n_jobs=1).fit(X[rows], y[rows])
+
+    expected = LogisticRegression if min(counts) < 2 else LogisticRegressionCV
+    assert type(clf.estimator_) is expected
 
 
 @needs_blas
