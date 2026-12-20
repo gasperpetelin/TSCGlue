@@ -31,6 +31,7 @@ from tscglue.heads import Blend, blend_candidates
 from tscglue.interval_models import RSTSFRandomTransformer
 from tscglue.models_tsfm import Chronos2Embedding, MantisEmbedding
 from tscglue.rdst_features import RDSTFloat64
+from tscglue.unequal_length import FrontPadResample
 from tscglue.tabular import (
     AutoSelectKBestClassifier,
     MLPClassifierThreadLimited,
@@ -450,7 +451,13 @@ def _train_one_model_v10(
 
 class TSCGlueEnhancedV4(BaseClassifier):
     # NaNs are imputed in _prepare_x (see ``missing_values``), so aeon must let them through.
-    _tags = {"capability:multivariate": True, "capability:missing_values": True}
+    _tags = {
+        "capability:multivariate": True,
+        "capability:missing_values": True,
+        # Unequal lengths are made equal by FrontPadResample in _prepare_x.
+        "capability:unequal_length": True,
+        "X_inner_type": ["numpy3D", "np-list"],
+    }
 
     MEAN_STACKER_NAME = "probability-stack-mean"
     BALANCED_MEAN_STACKER_NAME = "probability-stack-mean-balanced"
@@ -664,6 +671,26 @@ class TSCGlueEnhancedV4(BaseClassifier):
         self._transform_times: list[dict] = []
         self._probability_columns: list[tuple[int, str, Any]] | None = None
 
+    # ----------------- unequal length -----------------
+
+    def _equalize_length(self, X, fit=False):
+        """Make a list of different-length series equal-length, before anything else.
+
+        Fitted on train only when the train series differ in length; equal-length train
+        data never gets a transformer, so its path is unchanged. A model fitted with one
+        applies it to every X, equal-length or not.
+        """
+        unequal = not isinstance(X, np.ndarray) and len({np.shape(x)[-1] for x in X}) > 1
+        if fit:
+            self.length_transformer_ = FrontPadResample().fit(X) if unequal else None
+        # getattr default: models pickled before this existed
+        transformer = getattr(self, "length_transformer_", None)
+        if transformer is not None:
+            return transformer.transform(X)
+        if unequal:
+            raise ValueError("X has series of different lengths but the model was fitted on equal-length series")
+        return X
+
     # ----------------- missing values -----------------
 
     def _prepare_x(self, X, fit=False):
@@ -672,7 +699,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         With ``fit=True`` this also records ``mask_channels_``, the channels that get a
         mask channel from then on.
         """
-        X = np.asarray(X)
+        X = np.asarray(self._equalize_length(X, fit))
         # getattr defaults: models pickled before ``missing_values`` existed behave as before
         mode = getattr(self, "missing_values", "error")
         if np.issubdtype(X.dtype, np.floating):

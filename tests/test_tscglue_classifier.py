@@ -795,3 +795,74 @@ def test_clean_data_gives_the_same_predictions_in_every_mode():
             assert model.mask_channels_ == []
             probas[mode] = model.predict_proba(X_test)
     assert np.max(np.abs(probas["impute_mask"] - probas["error"])) < BATCH_PROBA_ATOL
+
+
+# ----------------- unequal length -----------------
+
+
+def _unequal_data(seed, n_per_class=8, n_classes=3):
+    """List of (1, L) series with lengths 20..40; the class sets the level."""
+    rng = np.random.default_rng(seed)
+    X, y = [], []
+    for c in range(n_classes):
+        for _ in range(n_per_class):
+            n = int(rng.integers(20, 41))
+            X.append((c + 0.3 * rng.standard_normal((1, n))).astype(np.float32))
+            y.append(c)
+    return X, np.asarray(y)
+
+
+def test_front_pad_resample_layout_and_independence():
+    from tscglue.unequal_length import FrontPadResample
+
+    X = [np.arange(4.0)[None], np.arange(10.0)[None], np.arange(20.0)[None], np.arange(30.0)[None, :]]
+    tr = FrontPadResample().fit(X)
+    assert (tr.max_len_, tr.res_len_) == (30, 15)
+    out = tr.transform(X)
+    assert out.shape == (4, 1, 45)
+    # short series: first value in front, then the series, then the shifted resample
+    np.testing.assert_allclose(out[0, 0, :26], 0.0)
+    np.testing.assert_allclose(out[0, 0, 26:30], np.arange(4.0))
+    assert out[0, 0, 30] == pytest.approx(3.0)  # resample starts at x[-1]
+    assert out[0, 0, -1] == pytest.approx(6.0)  # and ends at x[-1] + (x[-1] - x[0])
+    # longer than train max: keeps the last max_len_ values
+    long = tr.transform([np.arange(50.0)[None]])
+    np.testing.assert_allclose(long[0, 0, :30], np.arange(20.0, 50.0))
+    # a single point still works
+    assert np.isfinite(tr.transform([np.array([[5.0]])])).all()
+    # independence: one by one == in a batch
+    for i, x in enumerate(X):
+        np.testing.assert_array_equal(tr.transform([x])[0], out[i])
+
+
+def test_equal_length_input_skips_length_transformer():
+    """Equal-length X (clean, or NaN with a mask channel) is prepared exactly as without the step."""
+    X, _ = _make_classification_data(n_per_class=3, n_classes=3, n_timesteps=16)
+    X_nan = X.copy()
+    X_nan[0, 0, 3] = np.nan
+    for Xi in (X, X_nan):
+        model = TSCGlueClassifier(random_state=0, k_folds=2, n_jobs=1, preset="low")
+        out = model._prepare_x(Xi, fit=True)
+        assert model.length_transformer_ is None
+        model._equalize_length = lambda X, fit=False: X  # main's behaviour
+        np.testing.assert_array_equal(out, model._prepare_x(Xi, fit=True))
+    assert out.shape == (9, 2, 16)  # the NaN case has its mask channel
+    with pytest.raises(ValueError, match="different lengths"):
+        TSCGlueClassifier._equalize_length(model, [X[0], X[1][:, :8]])
+
+
+def test_fit_predict_unequal_length():
+    X_train, y_train = _unequal_data(seed=0)
+    X_test, y_test = _unequal_data(seed=1)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        model = TSCGlueClassifier(random_state=0, k_folds=3, n_jobs=2, preset="low", runs_dir=tmp_dir)
+        model.fit(X_train, y_train)
+        tr = model.length_transformer_
+        assert tr.transform(X_test).shape[-1] == tr.max_len_ + tr.res_len_
+        proba = model.predict_proba(X_test)
+        assert proba.shape == (len(X_test), 3) and np.isfinite(proba).all()
+        assert (model.predict(X_test) == y_test).mean() > 0.8
+        assert model.predict_proba_per_model(X_test)
+        # the fitted model, pickled, predicts the same
+        again = pickle.loads(pickle.dumps(model))
+        np.testing.assert_allclose(again.predict_proba(X_test), proba)
