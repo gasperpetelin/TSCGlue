@@ -25,6 +25,9 @@ class FrontPadResample(BaseCollectionTransformer):
         "X_inner_type": ["np-list", "numpy3D"],
     }
 
+    def __init__(self):
+        super().__init__()
+
     def _fit(self, X, y=None):
         lengths = np.array([x.shape[1] for x in X])
         self.max_len_ = int(lengths.max())
