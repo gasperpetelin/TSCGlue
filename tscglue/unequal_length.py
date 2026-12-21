@@ -2,15 +2,7 @@
 
 import numpy as np
 from aeon.transformations.collection import BaseCollectionTransformer
-
-
-def _resample(x, length):
-    """x: (C, L) -> (C, length) by linear interpolation per channel, end points kept."""
-    n = x.shape[1]
-    if n == 1:
-        return np.repeat(x, length, axis=1)
-    pos = np.linspace(0, n - 1, length)
-    return np.stack([np.interp(pos, np.arange(n), c) for c in x])
+from aeon.transformations.collection.unequal_length import Resizer
 
 
 class FrontPadResample(BaseCollectionTransformer):
@@ -20,7 +12,7 @@ class FrontPadResample(BaseCollectionTransformer):
 
     * ``max_len_`` is the longest TRAIN series. A shorter x is padded in front with its
       first value. A longer x keeps its last ``max_len_`` values.
-    * ``res_len_`` is the ``resample_percentile`` (default median) of the TRAIN lengths.
+    * ``res_len_`` is the median of the TRAIN lengths.
       x is resampled to it and shifted by ``x[-1] - x[0]``, so it starts at ``x[-1]``
       and the join has no jump.
 
@@ -31,26 +23,22 @@ class FrontPadResample(BaseCollectionTransformer):
         "capability:unequal_length": True,
         "removes_unequal_length": True,
         "X_inner_type": ["np-list", "numpy3D"],
-        "fit_is_empty": False,
     }
-
-    def __init__(self, resample_percentile=50):
-        self.resample_percentile = resample_percentile
-        super().__init__()
 
     def _fit(self, X, y=None):
         lengths = np.array([x.shape[1] for x in X])
         self.max_len_ = int(lengths.max())
-        self.res_len_ = max(int(np.percentile(lengths, self.resample_percentile)), 1)
+        self.res_len_ = max(int(np.median(lengths)), 2)
+        self._resizer = Resizer(resized_length=self.res_len_)
         return self
 
     def _transform(self, X, y=None):
         out = np.empty((len(X), X[0].shape[0], self.max_len_ + self.res_len_), np.float32)
+        resized = self._resizer.transform(list(X))
         for i, x in enumerate(X):
-            x = np.asarray(x)
             front = x[:, -self.max_len_ :]
             n = front.shape[1]
             out[i, :, : self.max_len_ - n] = front[:, :1]
             out[i, :, self.max_len_ - n : self.max_len_] = front
-            out[i, :, self.max_len_ :] = _resample(x, self.res_len_) + (x[:, -1:] - x[:, :1])
+            out[i, :, self.max_len_ :] = resized[i] + (x[:, -1:] - x[:, :1])
         return out
