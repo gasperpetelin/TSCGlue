@@ -1,6 +1,9 @@
 """WEASEL v2 dictionary features."""
 
+from contextlib import nullcontext
+
 import numpy as np
+from joblib import parallel_config
 from aeon.classification.dictionary_based._weasel_v2 import WEASELTransformerV2
 
 
@@ -10,6 +13,10 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
     Upstream always does ``y.copy()`` in fit_transform, but feature_selection="none"
     means y is otherwise unused, so a placeholder y stands in for the real labels
     that the shared feature-fitting call sites don't have access to.
+
+    aeon asks joblib for threads (``prefer="threads"``) and its SFA code holds the GIL,
+    so n_jobs gives no speedup. ``backend="loky"`` overrides that with processes.
+    ``backend=None`` keeps aeon's behavior.
     """
 
     def __init__(
@@ -21,6 +28,7 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
         max_feature_count=30_000,
         random_state=None,
         n_jobs=4,
+        backend=None,
     ):
         super().__init__(
             min_window=min_window,
@@ -32,8 +40,16 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
             random_state=random_state,
             n_jobs=n_jobs,
         )
+        self.backend = backend
+
+    def _context(self):
+        return nullcontext() if self.backend is None else parallel_config(backend=self.backend)
 
     def fit_transform(self, X, y=None):
+        with self._context():
+            return self._fit_transform(X, y)
+
+    def _fit_transform(self, X, y=None):
         if y is None:
             y = np.zeros(X.shape[0], dtype=int)
 
@@ -55,6 +71,10 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
         return np.hstack(Xt)
 
     def transform(self, X, y=None):
+        with self._context():
+            return self._transform_channels(X)
+
+    def _transform_channels(self, X):
         if X.shape[1] != len(self.transformers_):
             raise ValueError("X must have the same number of channels as the training data")
         return np.hstack(

@@ -87,6 +87,36 @@ def test_weasel_multivariate():
     assert transformer.transform(X).shape == Xt.shape
 
 
+def test_weasel_loky_backend_matches_default():
+    import pickle
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(30, 1, 40)).cumsum(axis=2)
+    kw = dict(word_lengths=(4,), use_first_differences=(False,), n_jobs=2, random_state=0)
+    default = WEASELTransformerV2Unsupervised(**kw)
+    loky = WEASELTransformerV2Unsupervised(backend="loky", **kw)
+    assert default.backend is None and loky.backend == "loky"
+
+    Xt_default = default.fit_transform(X)
+    Xt_loky = loky.fit_transform(X)
+    np.testing.assert_array_equal(Xt_default, Xt_loky)
+    np.testing.assert_array_equal(default.transform(X), loky.transform(X))
+    restored = pickle.loads(pickle.dumps(loky))
+    assert restored.backend == "loky"
+    np.testing.assert_array_equal(restored.transform(X), Xt_loky)
+
+
+def test_weasel_loky_uses_processes():
+    import os
+
+    from joblib import Parallel, delayed
+
+    t = WEASELTransformerV2Unsupervised(backend="loky", n_jobs=2)
+    with t._context():
+        pids = set(Parallel(n_jobs=2, prefer="threads")(delayed(os.getpid)() for _ in range(8)))
+    assert os.getpid() not in pids
+
+
 def test_rstsf_random_modes_match():
     X = _X()
     Xt = {}
