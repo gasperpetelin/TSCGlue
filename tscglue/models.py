@@ -304,7 +304,9 @@ def get_feature_transformer(
         case "drcif":
             return DrCIFExtractor(random_state=seed, n_jobs=n_jobs)
         case "weasel":
-            return WEASELTransformerV2Unsupervised(random_state=seed, n_jobs=n_jobs)
+            return WEASELTransformerV2Unsupervised(
+                random_state=seed, n_jobs=n_jobs, backend="loky"
+            )
         case _:
             raise ValueError(f"Unknown feature transformer type: {feature_type}")
 
