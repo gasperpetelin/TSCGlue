@@ -23,8 +23,9 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
 
     With 2 or more channels, ``multivariate_width`` bounds the output: channels are kept by the
     Chronos rule (``select_channels``), and each kept channel's features are added into
-    ``multivariate_width`` columns with a seeded signed hash (4 slots per column) that depends only
-    on the seed, channel and column index, so series are transformed independently of each other.
+    ``multivariate_width`` columns with a seeded hash (4 slots per column, counts stay
+    non-negative for chi2) that depends only on the seed, channel and column index, so series
+    are transformed independently of each other.
     One channel's matrix exists at a time. ``None`` keeps every channel, stacked side by side.
     One channel is never changed.
     """
@@ -62,14 +63,13 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
             return self._fit_transform(X, y)
 
     def _fold(self, out, features, channel):
-        """Add ``features`` into ``out`` through the signed hash of this channel."""
+        """Add ``features`` into ``out`` through the hash of this channel."""
         width = features.shape[1]
         rng = np.random.default_rng([self._seed(), channel, width])
         slots = 4
         cols = rng.integers(0, self.multivariate_width, size=width * slots)
-        signs = rng.choice([-1.0, 1.0], size=width * slots)
         hash_matrix = csr_matrix(
-            (signs, (np.repeat(np.arange(width), slots), cols)),
+            (np.ones(width * slots), (np.repeat(np.arange(width), slots), cols)),
             shape=(width, self.multivariate_width),
         )
         out += np.asarray(features @ hash_matrix)
