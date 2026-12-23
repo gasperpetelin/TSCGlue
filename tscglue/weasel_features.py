@@ -4,7 +4,10 @@ from contextlib import nullcontext
 
 import numpy as np
 from joblib import parallel_config
+from scipy.sparse import csr_matrix
 from aeon.classification.dictionary_based._weasel_v2 import WEASELTransformerV2
+
+from tscglue.models_tsfm import select_channels
 
 
 class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
@@ -17,6 +20,13 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
     aeon asks joblib for threads (``prefer="threads"``) and its SFA code holds the GIL,
     so n_jobs gives no speedup. ``backend="loky"`` overrides that with processes.
     ``backend=None`` keeps aeon's behavior.
+
+    With 2 or more channels, ``multivariate_width`` bounds the output: channels are kept by the
+    Chronos rule (``select_channels``), and each kept channel's features are added into
+    ``multivariate_width`` columns with a seeded signed hash (4 slots per column) that depends only
+    on the seed, channel and column index, so series are transformed independently of each other.
+    One channel's matrix exists at a time. ``None`` keeps every channel, stacked side by side.
+    One channel is never changed.
     """
 
     def __init__(
@@ -29,6 +39,7 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
         random_state=None,
         n_jobs=4,
         backend=None,
+        multivariate_width=32768,
     ):
         super().__init__(
             min_window=min_window,
@@ -41,6 +52,7 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
             n_jobs=n_jobs,
         )
         self.backend = backend
+        self.multivariate_width = multivariate_width
 
     def _context(self):
         return nullcontext() if self.backend is None else parallel_config(backend=self.backend)
@@ -49,13 +61,35 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
         with self._context():
             return self._fit_transform(X, y)
 
+    def _fold(self, out, features, channel):
+        """Add ``features`` into ``out`` through the signed hash of this channel."""
+        width = features.shape[1]
+        rng = np.random.default_rng([self._seed(), channel, width])
+        slots = 4
+        cols = rng.integers(0, self.multivariate_width, size=width * slots)
+        signs = rng.choice([-1.0, 1.0], size=width * slots)
+        hash_matrix = csr_matrix(
+            (signs, (np.repeat(np.arange(width), slots), cols)),
+            shape=(width, self.multivariate_width),
+        )
+        out += np.asarray(features @ hash_matrix)
+
+    def _seed(self):
+        return 0 if self.random_state is None else int(self.random_state)
+
     def _fit_transform(self, X, y=None):
         if y is None:
             y = np.zeros(X.shape[0], dtype=int)
 
+        n_channels = self.n_channels_ = X.shape[1]
+        folded = n_channels > 1 and self.multivariate_width is not None
+        self.channels_ = (
+            select_channels(n_channels, seed=self._seed()) if folded else np.arange(n_channels)
+        )
         self.transformers_ = []
         Xt = []
-        for channel in range(X.shape[1]):
+        out = np.zeros((X.shape[0], self.multivariate_width)) if folded else None
+        for channel in self.channels_:
             transformer = WEASELTransformerV2(
                 min_window=self.min_window,
                 norm_options=self.norm_options,
@@ -66,23 +100,29 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
                 random_state=self.random_state,
                 n_jobs=self.n_jobs,
             )
-            Xt.append(transformer.fit_transform(X[:, channel : channel + 1], y))
+            features = transformer.fit_transform(X[:, channel : channel + 1], y)
             self.transformers_.append(transformer)
-        return np.hstack(Xt)
+            if folded:
+                self._fold(out, features, channel)
+            else:
+                Xt.append(features)
+        return out if folded else np.hstack(Xt)
 
     def transform(self, X, y=None):
         with self._context():
             return self._transform_channels(X)
 
     def _transform_channels(self, X):
-        if X.shape[1] != len(self.transformers_):
+        if X.shape[1] != self.n_channels_:
             raise ValueError("X must have the same number of channels as the training data")
-        return np.hstack(
-            [
-                transformer.transform(X[:, channel : channel + 1])
-                for channel, transformer in enumerate(self.transformers_)
-            ]
-        )
+        if not (X.shape[1] > 1 and self.multivariate_width is not None):
+            return np.hstack(
+                [t.transform(X[:, c : c + 1]) for c, t in zip(self.channels_, self.transformers_)]
+            )
+        out = np.zeros((X.shape[0], self.multivariate_width))
+        for channel, transformer in zip(self.channels_, self.transformers_):
+            self._fold(out, transformer.transform(X[:, channel : channel + 1]), channel)
+        return out
 
     def _transform(self, X, y=None):
         return super()._transform(np.asarray(X, dtype=np.float64), y)
