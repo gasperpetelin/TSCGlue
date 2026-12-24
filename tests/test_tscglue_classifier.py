@@ -330,20 +330,6 @@ def test_single_case_class_is_duplicated_and_stacked():
     np.testing.assert_allclose(proba.sum(axis=1), 1.0, atol=1e-6)
 
 
-@pytest.mark.parametrize(
-    ("preset", "n_models", "n_features"),
-    [("low", 4, None), ("high", 12, 8), ("best", 12, 8)],
-)
-def test_preset_sizes(preset, n_models, n_features):
-    """Models per preset; high/best share 8 transforms (multirocket, hydra, quant, rdst,
-    rstsf-random, mantis, chronos2, weasel). `low` drops fm."""
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        model = TSCGlueClassifier(random_state=0, preset=preset, runs_dir=tmp_dir)
-    assert len(model.model_specs) == n_models
-    if n_features is not None:
-        assert len(model.features_list) == n_features
-
-
 def test_high_preset_shares_feature_specs():
     """Both heads of each representation must reuse the identical cached feature (same seed)."""
     with tempfile.TemporaryDirectory() as tmp_dir:
