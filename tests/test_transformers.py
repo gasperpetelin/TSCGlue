@@ -117,6 +117,61 @@ def test_weasel_loky_uses_processes():
     assert os.getpid() not in pids
 
 
+def _loky_workers():
+    import psutil
+
+    return [
+        c for c in psutil.Process().children(recursive=True)
+        if "popen_loky_posix" in " ".join(c.cmdline())
+    ]
+
+
+def test_weasel_loky_closes_workers_after_each_call():
+    pytest.importorskip("psutil")
+    X = np.random.default_rng(0).normal(size=(30, 1, 40)).cumsum(axis=2)
+    kw = dict(word_lengths=(4,), use_first_differences=(False,), n_jobs=2, random_state=0)
+    ref = WEASELTransformerV2Unsupervised(**kw).fit_transform(X)
+    t = WEASELTransformerV2Unsupervised(backend="loky", **kw)
+    for _ in range(2):  # a second call must work after the shutdown
+        np.testing.assert_array_equal(t.fit_transform(X), ref)
+        assert _loky_workers() == []
+        np.testing.assert_array_equal(t.transform(X), ref)
+        assert _loky_workers() == []
+
+
+def test_weasel_loky_closes_workers_on_error():
+    pytest.importorskip("psutil")
+    X = np.random.default_rng(0).normal(size=(30, 1, 40)).cumsum(axis=2)
+    t = WEASELTransformerV2Unsupervised(
+        word_lengths=(4,), use_first_differences=(False,), n_jobs=2, backend="loky"
+    )
+    t.fit_transform(X)
+
+    def boom(X):
+        raise RuntimeError("boom")
+
+    t._transform_channels = lambda X: (t.transformers_[0].transform(X), boom(X))
+    with pytest.raises(RuntimeError):
+        t.transform(X)
+    assert _loky_workers() == []
+
+
+def test_weasel_loky_shutdown_once_per_call(monkeypatch):
+    import tscglue.weasel_features as wf
+
+    calls = []
+    real = wf.get_reusable_executor
+    monkeypatch.setattr(wf, "get_reusable_executor", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    X = np.random.default_rng(0).normal(size=(30, 3, 40)).cumsum(axis=2)
+    t = WEASELTransformerV2Unsupervised(
+        word_lengths=(4,), use_first_differences=(False,), n_jobs=2, backend="loky", random_state=0
+    )
+    t.fit_transform(X)
+    assert len(calls) == 1
+    t.transform(X)
+    assert len(calls) == 2
+
+
 def test_rstsf_random_modes_match():
     X = _X()
     Xt = {}
