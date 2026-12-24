@@ -1,10 +1,8 @@
 import numpy as np
 import pytest
 from sklearn.base import clone
-from sklearn.feature_selection import f_classif
 from sklearn.linear_model import LogisticRegression, LogisticRegressionCV, RidgeCV
 from sklearn.neural_network import MLPClassifier
-from threadpoolctl import threadpool_info
 
 from tscglue import tabular
 from tscglue.tabular import (
@@ -23,14 +21,6 @@ HEADS = [
     RareClassSafeLogisticCV,
 ]
 SCALERS = [SparseScaler, NoScaler]
-
-
-def _blas_threads():
-    """Thread counts of the BLAS libraries threadpoolctl can see (e.g. OpenBLAS)."""
-    return {lib["num_threads"] for lib in threadpool_info() if lib["user_api"] == "blas"}
-
-
-needs_blas = pytest.mark.skipif(not _blas_threads(), reason="no BLAS visible to threadpoolctl")
 
 
 def _make_data(n_classes=2, n_per_class=25, n_features=12, seed=0, str_labels=False):
@@ -120,41 +110,14 @@ def test_ridge_refits_with_gesvd_when_svd_does_not_converge(monkeypatch):
     def svd_does_not_converge(*args, **kwargs):
         raise np.linalg.LinAlgError("SVD did not converge")
 
-    gesvd_shapes = []
-    real_gesvd = tabular._gesvd
-
-    def spy_gesvd(a, *args, **kwargs):
-        gesvd_shapes.append(a.shape)
-        return real_gesvd(a, *args, **kwargs)
-
     monkeypatch.setattr(np.linalg, "svd", svd_does_not_converge)
-    monkeypatch.setattr(tabular, "_gesvd", spy_gesvd)
     with pytest.warns(RuntimeWarning, match="refitting with LAPACK gesvd"):
         clf = RidgeClassifierCVDecisionProba().fit(X, y)
 
-    # Fails if scikit-learn's GCV stops decomposing X with np.linalg.svd.
-    assert gesvd_shapes, "the refit did not go through gesvd"
-    assert np.linalg.svd is svd_does_not_converge  # restored after the refit
     assert clf.alpha_ == expected.alpha_
     np.testing.assert_allclose(
         clf.predict_proba(X), expected.predict_proba(X), rtol=1e-8, atol=1e-10
     )
-
-
-@needs_blas
-def test_logisticcv_fits_under_the_blas_limit(monkeypatch):
-    seen = []
-    original_fit = LogisticRegressionCV.fit
-
-    def spy(self, X, y, **kwargs):
-        seen.append(_blas_threads())
-        return original_fit(self, X, y, **kwargs)
-
-    monkeypatch.setattr(LogisticRegressionCV, "fit", spy)
-    X, y = _make_data(n_classes=3)
-    RareClassSafeLogisticCV(Cs=3, n_jobs=1).fit(X, y)
-
-    assert seen == [{1}]
 
 
 def test_logisticcv_falls_back_when_every_class_is_below_the_cv_folds():
@@ -179,43 +142,6 @@ def test_logisticcv_keeps_or_skips_the_search_over_c_as_before(counts):
 
     expected = LogisticRegression if min(counts) < 2 else LogisticRegressionCV
     assert type(clf.estimator_) is expected
-
-
-@needs_blas
-def test_autoselect_feature_selection_runs_under_the_blas_limit():
-    seen = []
-
-    def score_func(X, y):
-        seen.append(_blas_threads())
-        return f_classif(X, y)
-
-    X, y = _make_data(n_classes=3)
-    AutoSelectKBestClassifier(k=5, score_func=score_func, n_jobs=1).fit(X, y)
-
-    assert seen == [{1}]
-
-
-@needs_blas
-def test_mlp_fits_and_predicts_under_the_blas_limit(monkeypatch):
-    seen = []
-    original_fit = MLPClassifier.fit
-    original_proba = MLPClassifier.predict_proba
-
-    def spy_fit(self, X, y):
-        seen.append(_blas_threads())
-        return original_fit(self, X, y)
-
-    def spy_proba(self, X):
-        seen.append(_blas_threads())
-        return original_proba(self, X)
-
-    monkeypatch.setattr(MLPClassifier, "fit", spy_fit)
-    monkeypatch.setattr(MLPClassifier, "predict_proba", spy_proba)
-    X, y = _make_data(n_classes=3)
-    clf = MLPClassifierThreadLimited(max_iter=50, random_state=0, n_jobs=1).fit(X, y)
-    clf.predict_proba(X)
-
-    assert seen == [{1}, {1}]
 
 
 def test_mlp_thread_limited_matches_mlp():

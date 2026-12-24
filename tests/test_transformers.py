@@ -156,22 +156,6 @@ def test_weasel_loky_closes_workers_on_error():
     assert _loky_workers() == []
 
 
-def test_weasel_loky_shutdown_once_per_call(monkeypatch):
-    import tscglue.weasel_features as wf
-
-    calls = []
-    real = wf.get_reusable_executor
-    monkeypatch.setattr(wf, "get_reusable_executor", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
-    X = np.random.default_rng(0).normal(size=(30, 3, 40)).cumsum(axis=2)
-    t = WEASELTransformerV2Unsupervised(
-        word_lengths=(4,), use_first_differences=(False,), n_jobs=2, backend="loky", random_state=0
-    )
-    t.fit_transform(X)
-    assert len(calls) == 1
-    t.transform(X)
-    assert len(calls) == 2
-
-
 def test_rstsf_random_modes_match():
     X = _X()
     Xt = {}

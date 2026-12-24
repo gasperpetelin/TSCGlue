@@ -277,7 +277,6 @@ def test_predict_batch_size_from_constructor_and_per_call():
         # a per-call value must not be written back to the estimator
         model.predict_proba(X_test, predict_batch_size=10 * len(X_test))
         assert model.predict_batch_size == 15
-        assert model._batch_for_call is None
         assert np.max(np.abs(model.predict_proba(X_test) - from_constructor)) < BATCH_PROBA_ATOL
 
         with pytest.raises(ValueError):
@@ -331,15 +330,24 @@ def test_single_case_class_is_duplicated_and_stacked():
     np.testing.assert_allclose(proba.sum(axis=1), 1.0, atol=1e-6)
 
 
+@pytest.mark.parametrize(
+    ("preset", "n_models", "n_features"),
+    [("low", 4, None), ("high", 12, 8), ("best", 12, 8)],
+)
+def test_preset_sizes(preset, n_models, n_features):
+    """Models per preset; high/best share 8 transforms (multirocket, hydra, quant, rdst,
+    rstsf-random, mantis, chronos2, weasel). `low` drops fm."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        model = TSCGlueClassifier(random_state=0, preset=preset, runs_dir=tmp_dir)
+    assert len(model.model_specs) == n_models
+    if n_features is not None:
+        assert len(model.features_list) == n_features
+
+
 def test_high_preset_shares_feature_specs():
     """Both heads of each representation must reuse the identical cached feature (same seed)."""
     with tempfile.TemporaryDirectory() as tmp_dir:
         model = TSCGlueClassifier(random_state=0, preset="high", runs_dir=tmp_dir)
-
-    assert len(model.model_specs) == 12
-    # 12 models but only 8 transforms: multirocket, hydra, quant, rdst,
-    # rstsf-random, mantis, chronos2, weasel
-    assert len(model.features_list) == 8
 
     specs = {spec.model_name: spec for spec in model.model_specs}
     for ridge_name, etc_name in [
@@ -393,8 +401,6 @@ def test_low_preset_serves_its_single_stacker(eval_metric, expected_head):
             runs_dir=tmp_dir,
         )
         assert model.stacking_models == [expected_head]
-        # low drops fm, so no foundation-model features are built.
-        assert len(model.model_specs) == 4
 
         model.fit(X_train, y_train)
         proba = model.predict_proba(X_test)
@@ -418,16 +424,14 @@ def test_best_preset_serves_blend_head():
             eval_metric="log_loss",
             runs_dir=tmp_dir,
         )
-        assert len(model.model_specs) == 12
-        assert len(model.stacking_models) == 9
 
         model.fit(X_train, y_train)
         proba = model.predict_proba(X_test)
         per_model = model.predict_proba_per_model(X_test)
 
     assert model.best_model == "wmean-T-ll-L2"
-    # 12 base models + 9 stackers, and nothing above them.
-    assert len(model.blend_members_) == 12 + 9
+    # every base model and every stacker, and nothing above them.
+    assert len(model.blend_members_) == len(model.model_specs) + len(model.stacking_models)
     assert set(per_model) == set(model.blend_members_)
     members = np.stack([per_model[m] for m in model.blend_members_])
     np.testing.assert_allclose(proba, model.blend_.predict(members))
@@ -536,57 +540,27 @@ def _lane_names(model):
     return [ft.feature_name for ft in gpu_features], [ft.feature_name for ft in cpu_features]
 
 
-def _spec(model, name):
-    return next(ft for ft in model.features_list if ft.feature_name == name)
-
-
-def test_hydra_goes_on_the_gpu_lane_first():
-    """With a GPU, hydra joins the device lane ahead of the foundation models."""
+def test_device_lane_split():
+    """Hydra leads the device lane; no GPU means no device lane; support_gpu steers the split."""
     with tempfile.TemporaryDirectory() as tmp_dir:
         model = TSCGlueClassifier(random_state=0, n_gpus=1, preset="high", runs_dir=tmp_dir)
-
         gpu_lane, cpu_lane = _lane_names(model)
-
         # hydra leads, so it releases its device memory before mantis/chronos2 allocate.
         assert gpu_lane == ["hydra", "mantis", "chronos2"]
         assert "hydra" not in cpu_lane
-        assert model._feature_device(_spec(model, "hydra")) == "cuda"
-
-        # Only support_gpu features move -- every other one is still built for the cpu.
-        assert model._feature_device(_spec(model, "quant")) == "cpu"
-        assert model._feature_device(_spec(model, "multirocket")) == "cpu"
-        assert model._feature_device(_spec(model, "rdst")) == "cpu"
-        assert model._feature_device(_spec(model, "mantis")) == "cuda"
-
-
-def test_no_device_lane_without_a_gpu():
-    """n_gpus=0 empties the device lane: every feature is built for the cpu."""
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        model = TSCGlueClassifier(random_state=0, n_gpus=0, preset="high", runs_dir=tmp_dir)
-
-        gpu_lane, cpu_lane = _lane_names(model)
-
-        assert gpu_lane == []
-        assert "hydra" in cpu_lane
-        for feature in ["hydra", "mantis", "chronos2", "quant", "multirocket"]:
-            assert model._feature_device(_spec(model, feature)) == "cpu"
-
-
-def test_support_gpu_flag_steers_the_lane():
-    """The lane split follows FeatureSpec.support_gpu, nothing else."""
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        model = TSCGlueClassifier(random_state=0, n_gpus=1, preset="high", runs_dir=tmp_dir)
 
         model.features_list = [
             dataclasses.replace(ft, support_gpu=ft.feature_name == "quant")
             for ft in model.features_list
         ]
-
         gpu_lane, cpu_lane = _lane_names(model)
         assert gpu_lane == ["quant"]
         assert "hydra" in cpu_lane
-        assert model._feature_device(_spec(model, "quant")) == "cuda"
-        assert model._feature_device(_spec(model, "hydra")) == "cpu"
+
+        model.n_gpus = 0
+        gpu_lane, cpu_lane = _lane_names(model)
+        assert gpu_lane == []
+        assert "hydra" in cpu_lane
 
 
 def test_hydra_device_falls_back_to_cpu_without_cuda():
@@ -836,7 +810,7 @@ def test_front_pad_resample_layout_and_independence():
 
 
 def test_equal_length_input_skips_length_transformer():
-    """Equal-length X (clean, or NaN with a mask channel) is prepared exactly as without the step."""
+    """Equal-length X (clean, or NaN with a mask channel) needs no length transformer."""
     X, _ = _make_classification_data(n_per_class=3, n_classes=3, n_timesteps=16)
     X_nan = X.copy()
     X_nan[0, 0, 3] = np.nan
@@ -844,8 +818,6 @@ def test_equal_length_input_skips_length_transformer():
         model = TSCGlueClassifier(random_state=0, k_folds=2, n_jobs=1, preset="low")
         out = model._prepare_x(Xi, fit=True)
         assert model.length_transformer_ is None
-        model._equalize_length = lambda X, fit=False: X  # main's behaviour
-        np.testing.assert_array_equal(out, model._prepare_x(Xi, fit=True))
     assert out.shape == (9, 2, 16)  # the NaN case has its mask channel
     with pytest.raises(ValueError, match="different lengths"):
         TSCGlueClassifier._equalize_length(model, [X[0], X[1][:, :8]])

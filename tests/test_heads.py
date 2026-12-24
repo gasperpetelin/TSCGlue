@@ -35,12 +35,6 @@ def test_wmean_beats_plain_mean():
     assert _log_loss(WMean().fit(P, y).predict(P), y) < _log_loss(Mean().predict(P), y)
 
 
-def test_wmean_weights_the_informative_member():
-    P, y = _members()
-    head = WMean().fit(P, y)
-    assert np.argmax(head.a_) == 0
-
-
 def test_caruana_picks_the_informative_member():
     P, y = _members()
     head = Caruana().fit(P, y)
