@@ -1,9 +1,10 @@
 """WEASEL v2 dictionary features."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager
 
 import numpy as np
 from joblib import parallel_config
+from joblib.externals.loky import get_reusable_executor
 from aeon.classification.dictionary_based._weasel_v2 import WEASELTransformerV2
 
 
@@ -42,8 +43,18 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
         )
         self.backend = backend
 
+    @contextmanager
     def _context(self):
-        return nullcontext() if self.backend is None else parallel_config(backend=self.backend)
+        if self.backend is None:
+            yield
+            return
+        try:
+            with parallel_config(backend=self.backend):
+                yield
+        finally:
+            # loky keeps idle workers for 300 s, which stalls exit of multiprocessing children.
+            if self.backend == "loky":
+                get_reusable_executor().shutdown(wait=True)
 
     def fit_transform(self, X, y=None):
         with self._context():
