@@ -182,3 +182,45 @@ def test_rstsf_random_modes_match():
         Xt[mode] = t.fit_transform(X)
     assert Xt["fast"].shape == Xt["default"].shape
     np.testing.assert_allclose(Xt["fast"], Xt["default"], rtol=1e-5, atol=1e-5)
+
+
+def _weasel_kw(**kw):
+    return dict(word_lengths=(4,), use_first_differences=(False,), n_jobs=1, random_state=0, **kw)
+
+
+def test_weasel_univariate_unchanged():
+    from aeon.classification.dictionary_based._weasel_v2 import WEASELTransformerV2
+
+    X = _X(n_samples=12, n_timepoints=32)
+    plain = WEASELTransformerV2(
+        word_lengths=(4,),
+        use_first_differences=(False,),
+        feature_selection="none",
+        max_feature_count=30_000,
+        random_state=0,
+        n_jobs=1,
+    )
+    expected = plain.fit_transform(X, np.zeros(len(X), dtype=int))
+    got = WEASELTransformerV2Unsupervised(**_weasel_kw()).fit_transform(X)
+    np.testing.assert_array_equal(got, expected)
+
+
+def test_weasel_multivariate_width_and_independence():
+    X = _X(n_samples=10, n_channels=3, n_timepoints=24)
+    t = WEASELTransformerV2Unsupervised(**_weasel_kw(multivariate_width=64))
+    Xt = t.fit_transform(X)
+    assert Xt.shape == (10, 64)
+    np.testing.assert_array_equal(t.transform(X), Xt)
+    np.testing.assert_array_equal(t.transform(X[3:4]), Xt[3:4])
+    again = WEASELTransformerV2Unsupervised(**_weasel_kw(multivariate_width=64)).fit_transform(X)
+    np.testing.assert_array_equal(again, Xt)
+
+
+def test_weasel_multivariate_width_none_stacks_channels():
+    X = _X(n_samples=10, n_channels=3, n_timepoints=24)
+    Xt = WEASELTransformerV2Unsupervised(**_weasel_kw(multivariate_width=None)).fit_transform(X)
+    parts = [
+        WEASELTransformerV2Unsupervised(**_weasel_kw()).fit_transform(X[:, c : c + 1])
+        for c in range(3)
+    ]
+    np.testing.assert_array_equal(Xt, np.hstack(parts))
