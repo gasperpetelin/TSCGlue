@@ -15,6 +15,7 @@ def _members(n=120, n_classes=3, seed=0):
     good = np.full((n, n_classes), 0.02)
     hit = rng.random(n) < 0.8
     good[np.arange(n), np.where(hit, y, (y + 1) % n_classes)] = 0.96
+    good /= good.sum(axis=1, keepdims=True)
     noise = rng.dirichlet(np.ones(n_classes), size=(3, n))
     return np.hstack([good, *noise]), y
 
