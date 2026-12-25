@@ -812,9 +812,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
         if self._base_dir.exists():
             shutil.rmtree(self._base_dir)
 
-    def _feature_input(self, ft: str, X: np.ndarray) -> np.ndarray:
-        return X.astype(np.float64) if ft == "rdst" else X
-
     # ----------------- aeon API -----------------
 
     # aeon marks these typing.final, but its _predict/_predict_proba hooks take X alone,
@@ -832,15 +829,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
             return super().predict(X)
         finally:
             self._batch_for_call = None
-
-    @staticmethod
-    def _in_batches(fn, X, batch_size):
-        n_samples = X.shape[0]
-        if batch_size is None or batch_size >= n_samples:
-            return fn(X)
-        return np.concatenate(
-            [fn(X[start : start + batch_size]) for start in range(0, n_samples, batch_size)]
-        )
 
     def _mean_members(self, pool=None) -> list[str]:
         """Mean members of ``pool`` (default: every stacker), minus its ridge.
@@ -1934,13 +1922,6 @@ class TSCGlueClassifier(TSCGlueEnhancedV4):
     track the V-number. Everything -- presets, stacker pools, served-head table,
     GPU hydra, constant-column pruning -- is inherited from V4 untouched.
     """
-
-
-def select_rows(arr, idx):
-    """Rows of `arr` picked out by `idx`, or `arr` itself when `idx` is None."""
-    if idx is None:
-        return arr
-    return arr[idx]
 
 
 # Bytes of input rows per chunk in DictMultiScaler.transform (rows = this // row size).
