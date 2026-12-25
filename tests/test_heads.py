@@ -50,7 +50,7 @@ def test_caruana_binary():
 
 def test_blend_fit_predict():
     P, y = _members()
-    splits = utils.get_folds(y, y, n_splits=4, random_state=0)
+    splits = utils.get_folds(y, n_splits=4, random_state=0)
     blend = Blend(blend_candidates([0, 1], [0, 1, 2, 3])).fit(P, y, splits)
     p = blend.predict(P)
     assert p.shape == P.shape[1:]
