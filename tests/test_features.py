@@ -90,12 +90,14 @@ def test_same_seed_gives_the_same_features(make_transformer):
 
 @pytest.mark.parametrize("make_transformer", TRANSFORMERS)
 def test_n_jobs_does_not_change_the_features(make_transformer):
-    if "n_jobs" not in make_transformer().get_params():
+    if not hasattr(make_transformer(), "n_jobs"):
         pytest.skip("no n_jobs parameter")
     X = make_X()
-    one = np.asarray(make_transformer().set_params(n_jobs=1).fit_transform(X))
-    two = np.asarray(make_transformer().set_params(n_jobs=2).fit_transform(X))
-    np.testing.assert_allclose(one, two, rtol=1e-5, atol=1e-6)
+    one, two = make_transformer(), make_transformer()
+    one.n_jobs, two.n_jobs = 1, 2
+    np.testing.assert_allclose(
+        np.asarray(one.fit_transform(X)), np.asarray(two.fit_transform(X)), rtol=1e-5, atol=1e-6
+    )
 
 
 @pytest.mark.parametrize("make_transformer", TRANSFORMERS)
