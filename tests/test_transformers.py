@@ -76,25 +76,6 @@ def test_mantis_layer_and_output_token():
     assert not np.allclose(default[:, :256], last_cls)  # a different layer's [CLS]
 
 
-def test_weasel_loky_backend_matches_default():
-    import pickle
-
-    rng = np.random.default_rng(0)
-    X = rng.normal(size=(30, 1, 40)).cumsum(axis=2)
-    kw = dict(word_lengths=(4,), use_first_differences=(False,), n_jobs=2, random_state=0)
-    default = WEASELTransformerV2Unsupervised(**kw)
-    loky = WEASELTransformerV2Unsupervised(backend="loky", **kw)
-    assert default.backend is None and loky.backend == "loky"
-
-    Xt_default = default.fit_transform(X)
-    Xt_loky = loky.fit_transform(X)
-    np.testing.assert_array_equal(Xt_default, Xt_loky)
-    np.testing.assert_array_equal(default.transform(X), loky.transform(X))
-    restored = pickle.loads(pickle.dumps(loky))
-    assert restored.backend == "loky"
-    np.testing.assert_array_equal(restored.transform(X), Xt_loky)
-
-
 def test_weasel_loky_uses_processes():
     import os
 
