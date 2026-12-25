@@ -1,7 +1,4 @@
-"""Tests for the foundation model embeddings (Chronos2, Mantis).
-
-Multivariate width and budget tests are in test_multivariate_budget.py.
-"""
+"""Tests for the foundation model embeddings (Chronos2, Mantis)."""
 
 import numpy as np
 import pytest
@@ -24,8 +21,7 @@ FM_TRANSFORMERS = [
 
 @pytest.mark.parametrize("make_transformer", FM_TRANSFORMERS)
 def test_fm_multivariate_channel_scaling(make_transformer):
-    """The "concat" path embeds every channel on its own (the "budget" default: see
-    test_multivariate_budget.py)."""
+    """The "concat" path embeds every channel on its own."""
     n_channels = 3
     X = make_X(n_samples=10, n_channels=n_channels)
     Xt_uni = make_transformer().fit(X[:, :1, :]).transform(X[:, :1, :])
