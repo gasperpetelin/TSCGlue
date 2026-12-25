@@ -454,7 +454,7 @@ def test_hydra_transformer_is_device_routed():
     """A non-cpu device swaps aeon's hydra for the torch one; cpu keeps aeon's."""
     from aeon.transformations.collection.convolution_based._hydra import HydraTransformer
 
-    from tscglue.features_gpu import HydraTransformerDevice
+    from tscglue.features_hydra import HydraTransformerDevice
 
     assert isinstance(get_feature_transformer("hydra", seed=0), HydraTransformer)
     assert isinstance(get_feature_transformer("hydra", seed=0, device="cpu"), HydraTransformer)
@@ -502,7 +502,7 @@ def test_hydra_device_falls_back_to_cpu_without_cuda():
     if torch.cuda.is_available():
         pytest.skip("guard only fires when CUDA is absent")
 
-    from tscglue.features_gpu import HydraTransformerDevice
+    from tscglue.features_hydra import HydraTransformerDevice
 
     X, _ = _make_classification_data(n_per_class=3, n_classes=2, n_timesteps=64)
 

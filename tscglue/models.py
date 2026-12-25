@@ -25,12 +25,12 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from tscglue import utils
-from tscglue.drcif_features import DrCIFExtractor
-from tscglue.features_gpu import HydraTransformerDevice
+from tscglue.features_drcif import DrCIFExtractor
+from tscglue.features_hydra import HydraTransformerDevice
+from tscglue.features_rdst import RDSTFloat64
+from tscglue.features_rstsf import RSTSFRandomTransformer
+from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding
 from tscglue.heads import Blend, blend_candidates
-from tscglue.interval_models import RSTSFRandomTransformer
-from tscglue.models_tsfm import Chronos2Embedding, MantisEmbedding
-from tscglue.rdst_features import RDSTFloat64
 from tscglue.unequal_length import FrontPadResample
 from tscglue.tabular import (
     AutoSelectKBestClassifier,
@@ -53,7 +53,7 @@ from tscglue.utils import (
     save_model,
     score_predictions,
 )
-from tscglue.weasel_features import WEASELTransformerV2Unsupervised
+from tscglue.features_weasel import WEASELTransformerV2Unsupervised
 
 
 MODELS_DICTIONARY = {

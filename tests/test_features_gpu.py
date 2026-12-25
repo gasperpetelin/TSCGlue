@@ -1,11 +1,11 @@
-"""Tests for tscglue.features_gpu."""
+"""Tests for tscglue.features_hydra."""
 
 import numpy as np
 import pytest
 from sklearn.metrics import accuracy_score
 
 from tscglue import utils
-from tscglue.features_gpu import HydraTransformerDevice
+from tscglue.features_hydra import HydraTransformerDevice
 from tscglue.tabular import RidgeClassifierCVDecisionProba, SparseScaler
 
 torch = pytest.importorskip("torch")

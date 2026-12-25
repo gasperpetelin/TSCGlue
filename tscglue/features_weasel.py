@@ -8,7 +8,7 @@ from joblib.externals.loky import get_reusable_executor
 from scipy.sparse import csr_matrix
 from aeon.classification.dictionary_based._weasel_v2 import WEASELTransformerV2
 
-from tscglue.models_tsfm import select_channels
+from tscglue.features_tsfm import select_channels
 
 
 class WEASELTransformerV2Unsupervised(WEASELTransformerV2):

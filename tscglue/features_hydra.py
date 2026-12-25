@@ -69,7 +69,7 @@ class HydraTransformerDevice(BaseCollectionTransformer):
 
     Examples
     --------
-    >>> from tscglue.features_gpu import HydraTransformerDevice
+    >>> from tscglue.features_hydra import HydraTransformerDevice
     >>> from aeon.testing.data_generation import make_example_3d_numpy
     >>> X, _ = make_example_3d_numpy(n_cases=10, n_channels=1, n_timepoints=64)
     >>> HydraTransformerDevice(random_state=0).fit_transform(X).shape

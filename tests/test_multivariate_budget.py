@@ -5,7 +5,7 @@ import pickle
 import numpy as np
 import pytest
 
-from tscglue.models_tsfm import Chronos2Embedding, MantisEmbedding, select_channels
+from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding, select_channels
 from tscglue.utils import read_array
 
 MODELS = [
