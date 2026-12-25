@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 
 import numpy as np
+from aeon.transformations.collection import BaseCollectionTransformer
 from joblib import parallel_config
 from joblib.externals.loky import get_reusable_executor
 from scipy.sparse import csr_matrix
@@ -11,7 +12,7 @@ from aeon.classification.dictionary_based._weasel_v2 import WEASELTransformerV2
 from tscglue.features_tsfm import select_channels
 
 
-class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
+class WEASELTransformerV2Unsupervised(BaseCollectionTransformer):
     """WEASELTransformerV2 usable in this project's unsupervised feature pipeline.
 
     Upstream always does ``y.copy()`` in fit_transform, but feature_selection="none"
@@ -31,6 +32,12 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
     One channel is never changed.
     """
 
+    _tags = {
+        "capability:multivariate": True,
+        "output_data_type": "Tabular",
+        "algorithm_type": "dictionary",
+    }
+
     def __init__(
         self,
         min_window=4,
@@ -43,18 +50,17 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
         backend=None,
         multivariate_width=32768,
     ):
-        super().__init__(
-            min_window=min_window,
-            norm_options=norm_options,
-            word_lengths=word_lengths,
-            use_first_differences=use_first_differences,
-            feature_selection="none",
-            max_feature_count=max_feature_count,
-            random_state=random_state,
-            n_jobs=n_jobs,
-        )
+        self.min_window = min_window
+        self.norm_options = norm_options
+        self.word_lengths = word_lengths
+        self.use_first_differences = use_first_differences
+        self.max_feature_count = max_feature_count
+        self.random_state = random_state
+        self.n_jobs = n_jobs
         self.backend = backend
         self.multivariate_width = multivariate_width
+
+        super().__init__()
 
     @contextmanager
     def _context(self):
@@ -69,9 +75,18 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
             if self.backend == "loky":
                 get_reusable_executor().shutdown(wait=True)
 
-    def fit_transform(self, X, y=None):
+    def _fit(self, X, y=None):
         with self._context():
-            return self._fit_transform(X, y)
+            self._fit_channels(X, y)
+        return self
+
+    def _fit_transform(self, X, y=None):
+        with self._context():
+            return self._fit_channels(X, y)
+
+    def _transform(self, X, y=None):
+        with self._context():
+            return self._transform_channels(X)
 
     def _fold(self, out, features, channel):
         """Add ``features`` into ``out`` through the hash of this channel."""
@@ -88,7 +103,7 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
     def _seed(self):
         return 0 if self.random_state is None else int(self.random_state)
 
-    def _fit_transform(self, X, y=None):
+    def _fit_channels(self, X, y=None):
         if y is None:
             y = np.zeros(X.shape[0], dtype=int)
 
@@ -119,10 +134,6 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
                 Xt.append(features)
         return out if folded else np.hstack(Xt)
 
-    def transform(self, X, y=None):
-        with self._context():
-            return self._transform_channels(X)
-
     def _transform_channels(self, X):
         if X.shape[1] != self.n_channels_:
             raise ValueError("X must have the same number of channels as the training data")
@@ -134,6 +145,3 @@ class WEASELTransformerV2Unsupervised(WEASELTransformerV2):
         for channel, transformer in zip(self.channels_, self.transformers_):
             self._fold(out, transformer.transform(X[:, channel : channel + 1]), channel)
         return out
-
-    def _transform(self, X, y=None):
-        return super()._transform(np.asarray(X, dtype=np.float64), y)
