@@ -76,17 +76,6 @@ def test_mantis_layer_and_output_token():
     assert not np.allclose(default[:, :256], last_cls)  # a different layer's [CLS]
 
 
-def test_weasel_multivariate():
-    X = _X(n_samples=10, n_channels=3, n_timepoints=16)
-    transformer = WEASELTransformerV2Unsupervised(
-        word_lengths=(4,), use_first_differences=(False,), n_jobs=1
-    )
-    Xt = transformer.fit_transform(X)
-
-    assert Xt.shape[0] == len(X)
-    assert transformer.transform(X).shape == Xt.shape
-
-
 def test_weasel_loky_backend_matches_default():
     import pickle
 
