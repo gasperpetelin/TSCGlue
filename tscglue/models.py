@@ -566,7 +566,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
         prune_constant=True,
         compute_dtype=None,
         predict_batch_size=None,
-        fold_method="round-robin",
         n_jobs_per_model=2,
         missing_values="impute_mask",
         save_trace=False,
@@ -590,12 +589,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
         assert eval_metric in _VALID_EVAL_METRICS, (
             f"eval_metric must be one of {_VALID_EVAL_METRICS}; got {eval_metric!r}"
         )
-        # "round-robin" (default): stratified round-robin folds for any class size.
-        # "stratified-kfold": StratifiedKFold, unstratified KFold when every class is smaller
-        # than k_folds.
-        assert fold_method in utils.FOLD_METHODS, (
-            f"fold_method must be one of {utils.FOLD_METHODS}; got {fold_method!r}"
-        )
         assert preset in _ENHANCED_PRESETS, (
             f"preset must be one of {_ENHANCED_PRESETS}; got {preset!r}"
         )
@@ -616,7 +609,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
             self.stacking_models = list(_ENHANCED_HIGH_STACKERS)
 
         self.k_folds = int(k_folds)
-        self.fold_method = fold_method
         self.random_state = random_state
         self.n_jobs = int(n_jobs)
         # Fold models run n_jobs // n_jobs_per_model at a time, each with n_jobs_per_model
@@ -1207,8 +1199,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     fold_counter = 0
                     for fold_seed in spec.fold_seeds:
                         rep_splits = generate_folds(
-                            X, y, n_splits=self.k_folds, n_repetitions=1, random_state=fold_seed,
-                            fold_method=self.fold_method,
+                            y, n_splits=self.k_folds, n_repetitions=1, random_state=fold_seed,
                         )
                         for _, (train_idx, val_idx) in enumerate(rep_splits):
                             fold_model_seed = int(fold_rng.integers(0, 2**31 - 1))
@@ -1283,8 +1274,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                             f"{model_id_result} fold {fold_number} predicts "
                             f"{len(classes_)}/{self.n_classes_} classes (missing {missing}): "
                             "its training part lacks a class, so the models cannot be "
-                            "stacked. fold_method='round-robin' keeps every class in every "
-                            "training part."
+                            "stacked."
                         )
 
                     new_preds = self.add_probabilities(
@@ -1346,8 +1336,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                 save_array(prob_array, "Xt_probabilities", str(self._tmpdir))
 
                 stacker_splits = generate_folds(
-                    X, y, n_splits=self.k_folds, n_repetitions=1, random_state=stacker_fold_seed,
-                    fold_method=self.fold_method,
+                    y, n_splits=self.k_folds, n_repetitions=1, random_state=stacker_fold_seed,
                 )
                 self._fit_stacking_level(
                     executor, X, y, self.stacking_models, "probabilities", stacker_splits,
@@ -1454,8 +1443,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                 raise RuntimeError(
                     f"Stacker {model_id_result} fold {fold_number} predicts "
                     f"{len(classes_)}/{self.n_classes_} classes (missing {missing}): its "
-                    "training part lacks a class. fold_method='round-robin' keeps every "
-                    "class in every training part."
+                    "training part lacks a class."
                 )
 
             new_preds = self.add_probabilities(
@@ -1511,7 +1499,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         """Fit ``wmean-T-ll-L2`` (``tscglue.heads.Blend``) on base and stacker OOF probabilities.
 
         Its heads get held-out predictions from the same kind of folds as the levels below
-        (``k_folds``, ``fold_method``). Rows a member never predicted are left out of the fit.
+        (``k_folds``). Rows a member never predicted are left out of the fit.
         Its seed is drawn only here, so the other presets keep theirs.
         """
         d = self._require_tmpdir()
@@ -1530,8 +1518,8 @@ class TSCGlueEnhancedV4(BaseClassifier):
         l1 = [names.index(m) for m in self._mean_members(_ENHANCED_BALANCED_STACKERS)]
         self.blend_members_ = names
         splits = generate_folds(
-            X[rows], y[rows], n_splits=self.k_folds, n_repetitions=1,
-            random_state=self._get_feature_seed(), fold_method=self.fold_method,
+            y[rows], n_splits=self.k_folds, n_repetitions=1,
+            random_state=self._get_feature_seed(),
         )
         candidates = blend_candidates(l1, list(range(len(names))))
         self.blend_ = Blend(len(self.classes_), candidates).fit(P[rows], y_idx[rows], splits)
@@ -1866,15 +1854,10 @@ _ENHANCED_HIGH_MODELS = [
 ]
 
 
-def generate_folds(
-    X, y, n_splits=5, n_repetitions=5, random_state=0, stratify=True, fold_method="round-robin"
-):
+def generate_folds(y, n_splits=5, n_repetitions=5, random_state=0):
     all_folds = []
     for i in range(n_repetitions):
-        folds = utils.get_folds(
-            X, y, n_splits=n_splits, random_state=random_state + i, stratify=stratify,
-            fold_method=fold_method,
-        )
+        folds = utils.get_folds(y, n_splits=n_splits, random_state=random_state + i)
         all_folds.extend(folds)
     return all_folds
 

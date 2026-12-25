@@ -65,7 +65,7 @@ def test_heads_predict_labels_and_score():
 
 def test_blend_fit_predict():
     X, y = _members()
-    splits = utils.get_folds(y, y, n_splits=4, random_state=0)
+    splits = utils.get_folds(y, n_splits=4, random_state=0)
     blend = Blend(3, blend_candidates([0, 1], [0, 1, 2, 3])).fit(X, y, splits)
     p = blend.predict_proba(X)
     assert p.shape == (len(X), 3)
