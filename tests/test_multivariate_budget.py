@@ -90,8 +90,8 @@ def test_concat_is_every_channel_on_its_own(make, d):
 
 
 @pytest.mark.parametrize("make,d", MODELS)
-@pytest.mark.parametrize("c", [3, 70])
-def test_cases_are_independent(make, d, c):
+@pytest.mark.parametrize("c", [70])
+def test_cases_are_independent_above_the_channel_cap(make, d, c):
     X = _X(n=3, c=c, t=32)
     t = make()
     together = t.transform(X)

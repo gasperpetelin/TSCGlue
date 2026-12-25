@@ -82,15 +82,12 @@ def test_weasel_univariate_unchanged():
     np.testing.assert_array_equal(got, expected)
 
 
-def test_weasel_multivariate_width_and_independence():
+def test_weasel_multivariate_width():
     X = _X(n_samples=10, n_channels=3, n_timepoints=24)
     t = WEASELTransformerV2Unsupervised(**_weasel_kw(multivariate_width=64))
     Xt = t.fit_transform(X)
     assert Xt.shape == (10, 64)
     np.testing.assert_array_equal(t.transform(X), Xt)
-    np.testing.assert_array_equal(t.transform(X[3:4]), Xt[3:4])
-    again = WEASELTransformerV2Unsupervised(**_weasel_kw(multivariate_width=64)).fit_transform(X)
-    np.testing.assert_array_equal(again, Xt)
 
 
 def test_weasel_multivariate_width_none_stacks_channels():

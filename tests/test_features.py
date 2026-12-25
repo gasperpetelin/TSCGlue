@@ -1,4 +1,6 @@
-"""Checks every feature transformer must pass: output shape and independent series."""
+"""Checks every feature transformer must pass."""
+
+import pickle
 
 import numpy as np
 import pytest
@@ -49,9 +51,10 @@ def test_transformer_shape(make_transformer, n_channels):
 
 
 @pytest.mark.parametrize("make_transformer", TRANSFORMERS)
-def test_series_are_independent(make_transformer):
+@pytest.mark.parametrize("n_channels", [1, 3])
+def test_series_are_independent(make_transformer, n_channels):
     """A series gets the same features alone as it gets in a batch."""
-    X = _X(n_samples=6)
+    X = _X(n_samples=6, n_channels=n_channels)
     t = make_transformer()
     t.fit_transform(X)
     together = np.asarray(t.transform(X))
@@ -59,3 +62,59 @@ def test_series_are_independent(make_transformer):
         np.testing.assert_allclose(
             np.asarray(t.transform(X[i : i + 1]))[0], together[i], rtol=1e-3, atol=1e-4
         )
+
+
+@pytest.mark.parametrize("make_transformer", TRANSFORMERS)
+def test_pickled_transformer_gives_the_same_features(make_transformer):
+    """Fitted models are saved with pickle, so a loaded one must agree."""
+    X = _X()
+    t = make_transformer()
+    t.fit_transform(X)
+    restored = pickle.loads(pickle.dumps(t))
+    np.testing.assert_allclose(
+        np.asarray(restored.transform(X)), np.asarray(t.transform(X)), rtol=1e-5, atol=1e-6
+    )
+
+
+@pytest.mark.parametrize("make_transformer", TRANSFORMERS)
+def test_width_does_not_depend_on_the_number_of_series(make_transformer):
+    """Train and test features must line up column for column."""
+    t = make_transformer()
+    n_train = np.asarray(t.fit_transform(_X(n_samples=20))).shape[1]
+    assert np.asarray(t.transform(_X(n_samples=5, seed=1))).shape[1] == n_train
+
+
+@pytest.mark.parametrize("make_transformer", TRANSFORMERS)
+def test_same_seed_gives_the_same_features(make_transformer):
+    X = _X()
+    a = np.asarray(make_transformer().fit_transform(X))
+    b = np.asarray(make_transformer().fit_transform(X))
+    np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("make_transformer", TRANSFORMERS)
+def test_constant_series_give_finite_features(make_transformer):
+    X = _X(n_samples=6)
+    X[:2] = 0.0
+    Xt = np.asarray(make_transformer().fit_transform(X))
+    assert np.isfinite(Xt).all()
+
+
+@pytest.mark.parametrize("make_transformer", TRANSFORMERS)
+def test_n_jobs_does_not_change_the_features(make_transformer):
+    if "n_jobs" not in make_transformer().get_params():
+        pytest.skip("no n_jobs parameter")
+    X = _X()
+    one = np.asarray(make_transformer().set_params(n_jobs=1).fit_transform(X))
+    two = np.asarray(make_transformer().set_params(n_jobs=2).fit_transform(X))
+    np.testing.assert_allclose(one, two, rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.parametrize("make_transformer", TRANSFORMERS)
+def test_input_is_not_changed(make_transformer):
+    X = _X()
+    before = X.copy()
+    t = make_transformer()
+    t.fit_transform(X)
+    t.transform(X)
+    np.testing.assert_array_equal(X, before)
