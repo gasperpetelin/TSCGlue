@@ -6,12 +6,8 @@ Multivariate width and budget tests are in test_multivariate_budget.py.
 import numpy as np
 import pytest
 
+from tests.helpers import make_X
 from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding
-
-
-def _X(n_samples=20, n_channels=1, n_timepoints=64, seed=0):
-    rng = np.random.default_rng(seed)
-    return rng.standard_normal((n_samples, n_channels, n_timepoints)).astype(np.float32)
 
 
 def _check(Xt, n_samples):
@@ -31,7 +27,7 @@ def test_fm_multivariate_channel_scaling(make_transformer):
     """The "concat" path embeds every channel on its own (the "budget" default: see
     test_multivariate_budget.py)."""
     n_channels = 3
-    X = _X(n_samples=10, n_channels=n_channels)
+    X = make_X(n_samples=10, n_channels=n_channels)
     Xt_uni = make_transformer().fit(X[:, :1, :]).transform(X[:, :1, :])
     multi = make_transformer().set_params(multivariate="concat")
     Xt_multi = multi.fit(X).transform(X)
@@ -40,7 +36,7 @@ def test_fm_multivariate_channel_scaling(make_transformer):
 
 
 def test_mantis_layer_and_output_token():
-    X = _X(n_samples=5)
+    X = make_X(n_samples=5)
     default = MantisEmbedding(include_diff=False).fit_transform(X)
     last_cls = MantisEmbedding(include_diff=False, layer=-1, output_token="cls_token")
     last_cls = last_cls.fit_transform(X)

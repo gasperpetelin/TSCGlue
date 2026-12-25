@@ -3,12 +3,8 @@
 import numpy as np
 import pytest
 
+from tests.helpers import make_X
 from tscglue.features_weasel import WEASELTransformerV2Unsupervised
-
-
-def _X(n_samples=20, n_channels=1, n_timepoints=64, seed=0):
-    rng = np.random.default_rng(seed)
-    return rng.standard_normal((n_samples, n_channels, n_timepoints)).astype(np.float32)
 
 
 def test_weasel_loky_uses_processes():
@@ -68,7 +64,7 @@ def _weasel_kw(**kw):
 def test_weasel_univariate_unchanged():
     from aeon.classification.dictionary_based._weasel_v2 import WEASELTransformerV2
 
-    X = _X(n_samples=12, n_timepoints=32)
+    X = make_X(n_samples=12, n_timepoints=32)
     plain = WEASELTransformerV2(
         word_lengths=(4,),
         use_first_differences=(False,),
@@ -83,7 +79,7 @@ def test_weasel_univariate_unchanged():
 
 
 def test_weasel_multivariate_width():
-    X = _X(n_samples=10, n_channels=3, n_timepoints=24)
+    X = make_X(n_samples=10, n_channels=3, n_timepoints=24)
     t = WEASELTransformerV2Unsupervised(**_weasel_kw(multivariate_width=64))
     Xt = t.fit_transform(X)
     assert Xt.shape == (10, 64)
@@ -91,7 +87,7 @@ def test_weasel_multivariate_width():
 
 
 def test_weasel_multivariate_width_none_stacks_channels():
-    X = _X(n_samples=10, n_channels=3, n_timepoints=24)
+    X = make_X(n_samples=10, n_channels=3, n_timepoints=24)
     Xt = WEASELTransformerV2Unsupervised(**_weasel_kw(multivariate_width=None)).fit_transform(X)
     parts = [
         WEASELTransformerV2Unsupervised(**_weasel_kw()).fit_transform(X[:, c : c + 1])

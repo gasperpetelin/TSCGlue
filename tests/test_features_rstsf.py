@@ -2,16 +2,12 @@
 
 import numpy as np
 
+from tests.helpers import make_X
 from tscglue.features_rstsf import RSTSFRandomTransformer
 
 
-def _X(n_samples=20, n_channels=1, n_timepoints=64, seed=0):
-    rng = np.random.default_rng(seed)
-    return rng.standard_normal((n_samples, n_channels, n_timepoints)).astype(np.float32)
-
-
 def test_rstsf_random_modes_match():
-    X = _X()
+    X = make_X()
     Xt = {}
     for mode in ["fast", "default"]:
         t = RSTSFRandomTransformer(

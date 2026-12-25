@@ -5,6 +5,7 @@ import pickle
 import numpy as np
 import pytest
 
+from tests.helpers import make_X
 from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding, select_channels
 from tscglue.utils import read_array
 
@@ -21,7 +22,7 @@ def _differs(a, b):
 
 
 def _X(n=3, c=1, t=48, seed=0):
-    return np.random.default_rng(seed).standard_normal((n, c, t)).astype(np.float32)
+    return make_X(n, c, t, seed)
 
 
 # ----- (a) univariate stays as it is -----
