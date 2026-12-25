@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from tests.helpers import make_X
 from tscglue.features_weasel import WEASELTransformerV2Unsupervised
+from tscglue.utils import make_X
 
 
 def test_weasel_loky_uses_processes():

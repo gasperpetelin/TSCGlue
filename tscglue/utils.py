@@ -211,6 +211,12 @@ def load_dataset(dataset_name):
     return X_train, y_train, X_test, y_test
 
 
+def make_X(n_samples=20, n_channels=1, n_timepoints=64, seed=0):
+    """Random float32 series, shape (n_samples, n_channels, n_timepoints)."""
+    rng = np.random.default_rng(seed)
+    return rng.standard_normal((n_samples, n_channels, n_timepoints)).astype(np.float32)
+
+
 
 
 def get_folds(y, n_splits=10, random_state=None):

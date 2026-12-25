@@ -8,12 +8,12 @@ from aeon.transformations.collection.convolution_based import MultiRocket
 from aeon.transformations.collection.convolution_based._hydra import HydraTransformer
 from aeon.transformations.collection.interval_based import QUANTTransformer
 
-from tests.helpers import make_X
 from tscglue.features_drcif import DrCIFExtractor
 from tscglue.features_rdst import RDSTFloat64
 from tscglue.features_rstsf import RSTSFRandomTransformer
 from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding
 from tscglue.features_weasel import WEASELTransformerV2Unsupervised
+from tscglue.utils import make_X
 
 TRANSFORMERS = [
     pytest.param(lambda: MultiRocket(n_jobs=1, random_state=0), id="multirocket"),

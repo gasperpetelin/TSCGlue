@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from tests.helpers import make_X
 from tscglue.features_rstsf import RSTSFRandomTransformer
+from tscglue.utils import make_X
 
 
 def test_rstsf_random_modes_match():

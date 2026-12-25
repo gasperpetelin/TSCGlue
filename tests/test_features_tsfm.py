@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from tests.helpers import make_X
 from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding
+from tscglue.utils import make_X
 
 
 def _check(Xt, n_samples):
