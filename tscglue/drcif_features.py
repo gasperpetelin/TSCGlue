@@ -9,8 +9,7 @@ matrix can be fed to any estimator.
 To stay close to DrCIF, pair the extractor with a random-subspace tree ensemble
 (ExtraTrees with ``max_features='sqrt'``): its per-split feature subsampling
 re-creates DrCIF's per-tree interval/attribute randomisation, drawing from the
-extracted pool instead of an unbounded set. See :func:`drcif_like_classifier` /
-:func:`drcif_like_regressor`.
+extracted pool instead of an unbounded set.
 
 The features and representations are imported from aeon's DrCIF implementation so
 they match bit-for-bit; this pins compatibility to the installed aeon version.
@@ -22,8 +21,6 @@ import inspect
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor
-from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer
 
 from aeon.classification.interval_based._drcif import (
@@ -142,63 +139,3 @@ class DrCIFExtractor(TransformerMixin, BaseEstimator):
             Xr = rep.transform(X) if rep is not None else X
             blocks.append(np.nan_to_num(ri.transform(Xr)))
         return np.hstack(blocks)
-
-
-def drcif_like_classifier(
-    random_state: int | None = None,
-    n_jobs: int = 1,
-    n_intervals: int = 200,
-    n_estimators: int = 200,
-) -> Pipeline:
-    """DrCIF-like classifier: :class:`DrCIFExtractor` + ExtraTrees.
-
-    ``max_features='sqrt'`` makes the ensemble subsample features per split,
-    emulating DrCIF's per-tree interval/attribute randomisation.
-    """
-    return Pipeline(
-        [
-            (
-                "features",
-                DrCIFExtractor(
-                    n_intervals=n_intervals, random_state=random_state, n_jobs=n_jobs
-                ),
-            ),
-            (
-                "model",
-                ExtraTreesClassifier(
-                    n_estimators=n_estimators,
-                    max_features="sqrt",
-                    random_state=random_state,
-                    n_jobs=n_jobs,
-                ),
-            ),
-        ]
-    )
-
-
-def drcif_like_regressor(
-    random_state: int | None = None,
-    n_jobs: int = 1,
-    n_intervals: int = 200,
-    n_estimators: int = 200,
-) -> Pipeline:
-    """DrCIF-like regressor: :class:`DrCIFExtractor` + ExtraTrees regressor."""
-    return Pipeline(
-        [
-            (
-                "features",
-                DrCIFExtractor(
-                    n_intervals=n_intervals, random_state=random_state, n_jobs=n_jobs
-                ),
-            ),
-            (
-                "model",
-                ExtraTreesRegressor(
-                    n_estimators=n_estimators,
-                    max_features="sqrt",
-                    random_state=random_state,
-                    n_jobs=n_jobs,
-                ),
-            ),
-        ]
-    )
