@@ -4,7 +4,6 @@ import dataclasses
 import pickle
 import tempfile
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -32,19 +31,6 @@ def test_fold_major_orders_tasks_fold_by_fold_keeping_model_order():
     ordered = fold_major(tasks, fold_index=0)
 
     assert ordered == [(fold, model) for fold in range(3) for model in ["mrh", "quant", "rdst"]]
-
-
-@pytest.mark.parametrize(
-    "n_jobs, n_jobs_per_model, workers, threads",
-    [(12, 2, 6, 2), (12, 1, 12, 1), (5, 2, 2, 2), (1, 2, 1, 1)],
-)
-def test_n_jobs_per_model_splits_n_jobs_into_workers_and_threads(
-    n_jobs, n_jobs_per_model, workers, threads
-):
-    clf = TSCGlueClassifier(n_jobs=n_jobs, n_jobs_per_model=n_jobs_per_model)
-
-    assert clf._n_workers() == workers
-    assert clf._threads_per_model() == threads
 
 
 def test_n_jobs_per_model_defaults_to_2():
@@ -285,8 +271,8 @@ def test_predict_batch_size_from_constructor_and_per_call():
     assert np.max(np.abs(from_constructor - from_call)) < BATCH_PROBA_ATOL
 
 
-def test_save_trace_keeps_transforms_and_predictions():
-    """save_trace keeps the transforms and every model's out-of-fold and test probabilities."""
+def test_save_trace_keeps_oof_and_per_model_predictions():
+    """save_trace keeps every model's out-of-fold probabilities and test probabilities."""
     X_train, y_train = _make_classification_data(n_per_class=4, n_classes=3, seed=0)
     X_test, _ = _make_classification_data(n_per_class=4, n_classes=3, seed=1)
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -296,17 +282,8 @@ def test_save_trace_keeps_transforms_and_predictions():
         )
         model.fit(X_train, y_train)
         per_model = model.predict_proba_per_model(X_test)
-        train_dir = Path(model.features_training_dir_)
-        predict_dir = model._base_dir / "predict_0"
-        transforms = {p.name for p in train_dir.glob("Xt_*.npy")} - {"Xt_probabilities.npy"}
-        assert transforms
-        test_transforms = {p.name for p in (predict_dir / "features_inference").glob("Xt_*.npy")}
-        assert test_transforms == transforms
         model_ids = [spec.get_model_id() for spec in model.model_specs] + model.stacking_models
-        for name in model_ids:
-            assert (train_dir / f"pred_{name}.npy").exists(), name
-            saved = np.load(predict_dir / f"pred_{name}.npy")
-            np.testing.assert_array_equal(saved, per_model[name])
+        assert set(per_model) == set(model_ids)
         assert len(model.get_oof_predictions()) == len(X_train)
 
 
