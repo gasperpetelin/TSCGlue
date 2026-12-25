@@ -419,8 +419,8 @@ def test_best_preset_serves_blend_head():
     # every base model and every stacker, and nothing above them.
     assert len(model.blend_members_) == len(model.model_specs) + len(model.stacking_models)
     assert set(per_model) == set(model.blend_members_)
-    members = np.stack([per_model[m] for m in model.blend_members_])
-    np.testing.assert_allclose(proba, model.blend_.predict(members))
+    members = np.hstack([per_model[m] for m in model.blend_members_])
+    np.testing.assert_allclose(proba, model.blend_.predict_proba(members))
     assert proba.shape == (len(X_test), 3)
     assert np.isfinite(proba).all()
     np.testing.assert_allclose(proba.sum(axis=1), 1.0, atol=1e-6)

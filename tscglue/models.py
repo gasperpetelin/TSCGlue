@@ -868,7 +868,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         batch_size = self._resolve_batch_size(self._batch_for_call)
         probas = self._predict_proba_per_model_prepared(X, predict_batch_size=batch_size)
         if self.best_model == _ENHANCED_BLEND_HEAD:
-            return self.blend_.predict(np.stack([probas[m] for m in self.blend_members_]))
+            return self.blend_.predict_proba(np.hstack([probas[m] for m in self.blend_members_]))
         mean_pools = self._mean_pools()
         if self.best_model in mean_pools:
             return np.mean([probas[m] for m in mean_pools[self.best_model]], axis=0)
@@ -1511,10 +1511,10 @@ class TSCGlueEnhancedV4(BaseClassifier):
             order = [classes.index(self._label_to_python(c)) for c in self.classes_]
             names.append(name)
             probs.append(prob[:, order])
-        P = np.stack(probs)
+        P = np.hstack(probs)
         class_idx = {self._label_to_python(c): i for i, c in enumerate(self.classes_)}
         y_idx = np.array([class_idx[self._label_to_python(v)] for v in y])
-        rows = np.isfinite(P).all(axis=(0, 2))
+        rows = np.isfinite(P).all(axis=1)
         l1 = [names.index(m) for m in self._mean_members(_ENHANCED_BALANCED_STACKERS)]
         self.blend_members_ = names
         splits = generate_folds(
@@ -1522,7 +1522,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
             random_state=self._get_feature_seed(),
         )
         candidates = blend_candidates(l1, list(range(len(names))))
-        self.blend_ = Blend(candidates).fit(P[:, rows], y_idx[rows], splits)
+        self.blend_ = Blend(len(self.classes_), candidates).fit(P[rows], y_idx[rows], splits)
         weights = ", ".join(f"{c}={w:.2f}" for c, w in self.blend_.weights_.items())
         log(f"Fitted {_ENHANCED_BLEND_HEAD}: {weights}", level=1, start_time=fit_start,
             verbose=self.verbose)
