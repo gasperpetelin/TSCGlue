@@ -54,6 +54,14 @@ def test_heads_are_cloneable():
     assert clone(Caruana(3, seed=1)).get_params() == Caruana(3, seed=1).get_params()
 
 
+def test_heads_predict_labels_and_score():
+    X, y = _members()
+    head = WMean(3).fit(X, y)
+    np.testing.assert_array_equal(head.classes_, [0, 1, 2])
+    np.testing.assert_array_equal(head.predict(X), head.predict_proba(X).argmax(axis=1))
+    assert head.score(X, y) > 0.5
+
+
 def test_blend_fit_predict():
     X, y = _members()
     splits = utils.get_folds(y, y, n_splits=4, random_state=0)

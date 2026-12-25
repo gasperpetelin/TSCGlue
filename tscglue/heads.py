@@ -16,7 +16,7 @@ from collections import Counter
 import numpy as np
 from scipy.optimize import minimize
 from scipy.special import log_softmax, softmax
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, ClassifierMixin
 
 EPS = 1e-12
 
@@ -35,7 +35,18 @@ def _combine(logP, a, t):
     return np.tensordot(w, Q, axes=1), Q, Z, w
 
 
-class WMean(BaseEstimator):
+class _Head(ClassifierMixin, BaseEstimator):
+    """A scikit-learn classifier whose classes are ``0 .. n_classes - 1``."""
+
+    @property
+    def classes_(self):
+        return np.arange(self.n_classes)
+
+    def predict(self, X):
+        return self.classes_[self.predict_proba(X).argmax(axis=1)]
+
+
+class WMean(_Head):
     """Per-member temperature + softmax weights, fit by log loss with an N(0, 1) prior on the log
     temperatures and weight logits (so it shrinks to a plain mean). ``weights=False`` fits
     temperatures only, with equal weights."""
@@ -84,7 +95,7 @@ def _selection_loss(y, p, binary):
     return float(-np.log(np.clip(p[np.arange(len(y)), y], eps, 1 - eps)).mean())
 
 
-class Caruana(BaseEstimator):
+class Caruana(_Head):
     """Greedy ensemble selection by log loss (Caruana et al. 2004), re-implemented from
     AutoGluon's ``EnsembleSelection`` with its defaults: 25 rounds with replacement, random
     tie-breaking that prefers members already picked, rounded scores after round 1, and the
@@ -155,7 +166,7 @@ class Caruana(BaseEstimator):
         return np.tensordot(self.weights_, self._tempered(X), axes=1)
 
 
-class Mean(BaseEstimator):
+class Mean(_Head):
     """Plain average of the members."""
 
     def __init__(self, n_classes):
@@ -168,7 +179,7 @@ class Mean(BaseEstimator):
         return _members(X, self.n_classes).mean(axis=0)
 
 
-class Blend:
+class Blend(_Head):
     """``wmean-T-ll-L2``: temperature + weights over candidate heads, fit on their held-out
     predictions.
 
