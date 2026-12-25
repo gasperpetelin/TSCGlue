@@ -447,8 +447,7 @@ class TSCGlueRegressor(BaseRegressor):
             fold_counter = 0
             for fold_seed in spec.fold_seeds:
                 for train_idx, val_idx in generate_folds(
-                    X, y, n_splits=self.k_folds, n_repetitions=1, random_state=fold_seed,
-                    stratify=False,
+                    y, n_splits=self.k_folds, n_repetitions=1, random_state=fold_seed,
                 ):
                     fold_model_seed = int(fold_rng.integers(0, 2**31 - 1))
                     tasks.append(
@@ -575,8 +574,7 @@ class TSCGlueRegressor(BaseRegressor):
 
                 stacker_fold_seed = self._get_seed()
                 stacker_splits = generate_folds(
-                    X, y, n_splits=self.k_folds, n_repetitions=1, random_state=stacker_fold_seed,
-                    stratify=False,
+                    y, n_splits=self.k_folds, n_repetitions=1, random_state=stacker_fold_seed,
                 )
                 stack_oof_preds = {m: np.zeros(n_samples) for m in self.stacking_models}
                 stack_oof_counts = {m: np.zeros(n_samples, dtype=int) for m in self.stacking_models}
