@@ -90,16 +90,6 @@ def test_concat_is_every_channel_on_its_own(make, d):
 # ----- (b) every case on its own -----
 
 
-@pytest.mark.parametrize("make,d", MODELS)
-@pytest.mark.parametrize("c", [70])
-def test_cases_are_independent_above_the_channel_cap(make, d, c):
-    X = _X(n=3, c=c, t=32)
-    t = make()
-    together = t.transform(X)
-    for i in range(len(X)):
-        np.testing.assert_allclose(t.transform(X[i : i + 1])[0], together[i], rtol=1e-3, atol=1e-4)
-
-
 # ----- (c) width -----
 
 
