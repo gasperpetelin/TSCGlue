@@ -30,7 +30,7 @@ from tscglue.features_hydra import HydraTransformerDevice
 from tscglue.features_rdst import RDSTFloat64
 from tscglue.features_rstsf import RSTSFRandomTransformer
 from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding
-from tscglue.heads import Blend, blend_candidates
+from tscglue.heads import Blend, Mean, blend_candidates
 from tscglue.unequal_length import FrontPadResample
 from tscglue.tabular import (
     AutoSelectKBestClassifier,
@@ -54,6 +54,20 @@ from tscglue.utils import (
     score_predictions,
 )
 from tscglue.features_weasel import WEASELTransformerV2Unsupervised
+
+
+def _etc200(seed=None, n_jobs=1, **_):
+    return ExtraTreesClassifier(
+        n_estimators=200,
+        criterion="entropy",
+        max_features="sqrt",
+        random_state=seed,
+        n_jobs=n_jobs,
+    )
+
+
+def _ridge10(n_jobs=1, **_):
+    return RidgeClassifierCVDecisionProba(alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs)
 
 
 MODELS_DICTIONARY = {
@@ -144,9 +158,7 @@ MODELS_DICTIONARY = {
     ),
     "fm-p-ridgecv": (
         {"mantis": StandardScaler, "chronos2": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
-            alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs
-        ),
+        _ridge10,
     ),
     "rstsf-random-etc": (
         {"rstsf-random": NoScaler},
@@ -161,60 +173,32 @@ MODELS_DICTIONARY = {
     ),
     "multirockethydra-etc": (
         {"hydra": NoScaler, "multirocket": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "rdst-etc": (
         {"rdst": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "fm-etc": (
         {"mantis": NoScaler, "chronos2": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "weasel-etc": (
         {"weasel": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "quant-p-ridgecv": (
         {"quant": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
-            alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs
-        ),
+        _ridge10,
     ),
     "rstsf-random-p-ridgecv": (
         {"rstsf-random": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
-            alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs
-        ),
+        _ridge10,
     ),
 }
 
 
-# How TSCGlueEnhancedV4 treats NaNs in X (the ``missing_values`` parameter).
+# How TSCGlueEnhanced treats NaNs in X (the ``missing_values`` parameter).
 MISSING_VALUE_MODES = ("impute_mask", "impute", "error")
 
 
@@ -257,7 +241,7 @@ def duplicate_single_case_classes(X, y) -> tuple[np.ndarray, np.ndarray, list]:
     return np.concatenate([X, X[idx]]), np.concatenate([y, y[idx]]), single.tolist()
 
 
-def get_model_v6(name, seed=None, n_jobs=1, model_dir=None, prepruned_features=False, **kwargs):
+def get_model(name, seed=None, n_jobs=1, model_dir=None, prepruned_features=False, **kwargs):
     """Returns (DictMultiScaler, classifier) for feature and stacking models."""
     if name not in MODELS_DICTIONARY:
         raise ValueError(f"Unknown model name: {name}")
@@ -402,7 +386,7 @@ def _fit_transform_inline(
     save_array(Xt, f"Xt_{feature_id}", output_dir)
 
 
-def _load_feature_dict_v10(directory, feature_specs):
+def _load_feature_dict(directory, feature_specs):
     """Load feature arrays using read_array with (feat_type, repetition) specs."""
     feature_dict = {}
     for feat_spec in feature_specs:
@@ -411,9 +395,9 @@ def _load_feature_dict_v10(directory, feature_specs):
     return feature_dict
 
 
-def _predict_one_model_v10(model_id, model_name, directory, feature_specs, model_dir, fold):
+def _predict_one_model(model_id, model_name, directory, feature_specs, model_dir, fold):
     """Prediction function - loads model from disk, loads data via read_array."""
-    feature_dict = _load_feature_dict_v10(directory, feature_specs)
+    feature_dict = _load_feature_dict(directory, feature_specs)
 
     scaler, clf = read_model(model_id, model_dir, None, fold)
     start_predict = perf_counter()
@@ -424,7 +408,7 @@ def _predict_one_model_v10(model_id, model_name, directory, feature_specs, model
     return (proba, clf.classes_, predict_dur, model_id)
 
 
-def _train_one_model_v10(
+def _train_one_model(
     fold_number,
     model_id,
     model_name,
@@ -438,9 +422,9 @@ def _train_one_model_v10(
 ):
     """Training function - loads data via read_array, saves model to disk."""
     y = read_array("y", directory)
-    feature_dict = _load_feature_dict_v10(directory, feature_specs)
+    feature_dict = _load_feature_dict(directory, feature_specs)
 
-    scaler, clf = get_model_v6(model_name, seed=model_seed, model_dir=model_dir, **(model_kwargs or {}))
+    scaler, clf = get_model(model_name, seed=model_seed, model_dir=model_dir, **(model_kwargs or {}))
     start_train = perf_counter()
 
     clf.fit(scaler.fit_transform(feature_dict, idx=train_idx), y[train_idx])
@@ -451,7 +435,7 @@ def _train_one_model_v10(
     return (train_idx, val_idx, proba, clf.classes_, model_size, train_dur, model_id, fold_number)
 
 
-class TSCGlueEnhancedV4(BaseClassifier):
+class TSCGlueEnhanced(BaseClassifier):
     # NaNs are imputed in _prepare_x (see ``missing_values``), so aeon must let them through.
     _tags = {
         "capability:multivariate": True,
@@ -638,7 +622,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
         self._batch_for_call = None
         self.missing_values = missing_values
 
-        self.cv_splits = None
         self.feature_seed = np.random.default_rng(random_state)
 
         self._run_id = uuid.uuid4().hex[:16]
@@ -859,7 +842,8 @@ class TSCGlueEnhancedV4(BaseClassifier):
             return self.blend_.predict_proba(np.hstack([probas[m] for m in self.blend_members_]))
         mean_pools = self._mean_pools()
         if self.best_model in mean_pools:
-            return np.mean([probas[m] for m in mean_pools[self.best_model]], axis=0)
+            members = np.hstack([probas[m] for m in mean_pools[self.best_model]])
+            return Mean(len(self.classes_)).predict_proba(members)
         return probas[self.best_model]
 
     def _predict(self, X):
@@ -1163,9 +1147,6 @@ class TSCGlueEnhancedV4(BaseClassifier):
                 verbose=self.verbose,
             )
 
-        if self.cv_splits is None:
-            self.cv_splits = []
-
         mp_ctx = multiprocessing.get_context("forkserver")
 
         try:
@@ -1220,7 +1201,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                     "n_jobs": self._threads_per_model(),
                 }
                 futures = {
-                    executor.submit(_train_one_model_v10, *t, model_kwargs=base_kwargs): t
+                    executor.submit(_train_one_model, *t, model_kwargs=base_kwargs): t
                     for t in tasks
                 }
                 model_groups = defaultdict(list)
@@ -1389,7 +1370,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         predictions = []
         stack_kwargs = {"n_jobs": self._threads_per_model()}
         futures = {
-            executor.submit(_train_one_model_v10, *t, model_kwargs=stack_kwargs): t
+            executor.submit(_train_one_model, *t, model_kwargs=stack_kwargs): t
             for t in stack_tasks
         }
         model_groups = defaultdict(list)
@@ -1600,7 +1581,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
                 verbose=self.verbose,
             )
 
-            futures = {executor.submit(_predict_one_model_v10, *t): t for t in tasks}
+            futures = {executor.submit(_predict_one_model, *t): t for t in tasks}
             for future in as_completed(futures):
                 task = futures[future]
                 model_id_task = task[0]
@@ -1702,7 +1683,7 @@ class TSCGlueEnhancedV4(BaseClassifier):
         )
 
         predictions = []
-        futures = {executor.submit(_predict_one_model_v10, *t): t for t in stack_tasks}
+        futures = {executor.submit(_predict_one_model, *t): t for t in stack_tasks}
         for future in as_completed(futures):
             task = futures[future]
             model_id_task = task[0]
@@ -1915,8 +1896,8 @@ _ENHANCED_SERVED_HEAD = {
 }
 
 
-class TSCGlueClassifier(TSCGlueEnhancedV4):
-    """The recommended TSCGlue stack: currently :class:`TSCGlueEnhancedV4`.
+class TSCGlueClassifier(TSCGlueEnhanced):
+    """The recommended TSCGlue stack: currently :class:`TSCGlueEnhanced`.
 
     A stable name for whichever version is current, so callers do not have to
     track the V-number. Everything -- presets, stacker pools, served-head table,

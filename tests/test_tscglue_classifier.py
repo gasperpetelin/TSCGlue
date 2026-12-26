@@ -17,7 +17,7 @@ from tscglue.models import (
     TSCGlueClassifier,
     fold_major,
     get_feature_transformer,
-    get_model_v6,
+    get_model,
     impute_missing,
 )
 from tscglue.tabular import NoScaler, SparseScaler
@@ -39,7 +39,7 @@ def test_n_jobs_per_model_defaults_to_2():
 
 @pytest.mark.parametrize("name", sorted(MODELS_DICTIONARY))
 def test_every_fold_model_takes_n_jobs(name):
-    _, clf = get_model_v6(name, seed=0, n_jobs=3)
+    _, clf = get_model(name, seed=0, n_jobs=3)
 
     assert clf.n_jobs == 3
 

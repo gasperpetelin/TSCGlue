@@ -23,7 +23,7 @@ from tscglue.models import (
     DictMultiScaler,
     _fit_transform_in_subprocess,
     _fit_transform_inline,
-    _load_feature_dict_v10,
+    _load_feature_dict,
     _transform_in_subprocess,
     _transform_inline,
     generate_folds,
@@ -154,7 +154,7 @@ def _train_one_model_reg(
     model_dir,
 ):
     y = read_array("y", directory)
-    feature_dict = _load_feature_dict_v10(directory, feature_specs)
+    feature_dict = _load_feature_dict(directory, feature_specs)
     scaler, reg = get_model_reg(model_name, seed=model_seed)
     start_train = perf_counter()
     reg.fit(scaler.fit_transform(feature_dict, idx=train_idx), y[train_idx])
@@ -165,7 +165,7 @@ def _train_one_model_reg(
 
 
 def _predict_one_model_reg(model_id, directory, feature_specs, model_dir, fold):
-    feature_dict = _load_feature_dict_v10(directory, feature_specs)
+    feature_dict = _load_feature_dict(directory, feature_specs)
     scaler, reg = read_model(model_id, model_dir, None, fold)
     start = perf_counter()
     preds = reg.predict(scaler.transform(feature_dict))
