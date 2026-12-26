@@ -1,10 +1,9 @@
 """Tests for TSCGlueRegressor."""
 
-import tempfile
-
 import numpy as np
+import pytest
 
-from tscglue.models_regressor import TSCGlueRegressor
+from tscglue.regressor import TSCGlueRegressor
 
 
 def _make_regression_data(n_train=40, n_test=15, n_channels=1, n_timesteps=30, seed=0):
@@ -12,40 +11,75 @@ def _make_regression_data(n_train=40, n_test=15, n_channels=1, n_timesteps=30, s
     X_train = rng.standard_normal((n_train, n_channels, n_timesteps)).astype(np.float32)
     X_test = rng.standard_normal((n_test, n_channels, n_timesteps)).astype(np.float32)
     y_train = X_train[:, 0, :].mean(axis=1) + 0.1 * rng.standard_normal(n_train)
-    y_test = X_test[:, 0, :].mean(axis=1) + 0.1 * rng.standard_normal(n_test)
-    return X_train, y_train, X_test, y_test
+    return X_train, y_train, X_test
 
 
-def test_regressor_fit_predict_basic():
-    X_train, y_train, X_test, y_test = _make_regression_data()
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        model = TSCGlueRegressor(random_state=0, k_folds=3, n_jobs=1, runs_dir=tmp_dir)
-        model.fit(X_train, y_train)
-        y_pred = model.predict(X_test)
-
-    assert y_pred.shape == (len(X_test),), f"Expected shape ({len(X_test)},), got {y_pred.shape}"
-    assert np.isfinite(y_pred).all(), "Predictions contain NaN or Inf"
-    assert y_pred.dtype in (np.float32, np.float64), f"Unexpected dtype {y_pred.dtype}"
+def _model(tmp_path, **kwargs):
+    return TSCGlueRegressor(random_state=0, k_folds=3, n_jobs=2, runs_dir=str(tmp_path), **kwargs)
 
 
-def test_regressor_summary():
-    X_train, y_train, X_test, _ = _make_regression_data()
+@pytest.fixture(scope="module")
+def fitted(tmp_path_factory):
+    X_train, y_train, X_test = _make_regression_data()
+    model = _model(tmp_path_factory.mktemp("regressor"), eval_metric="r2")
+    model.fit(X_train, y_train)
+    return model, y_train, X_test
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        model = TSCGlueRegressor(random_state=0, k_folds=3, n_jobs=1, runs_dir=tmp_dir)
-        model.fit(X_train, y_train)
-        scores = model.summary()
-        scores_with_transforms = model.summary(return_transforms=True)
 
-    assert len(scores) > 0
+def test_predict_is_finite_and_inside_the_training_range(fitted):
+    model, y_train, X_test = fitted
+    pred = model.predict(X_test)
+    assert pred.shape == (len(X_test),)
+    assert np.isfinite(pred).all()
+    assert pred.min() >= y_train.min() - 1e-6 and pred.max() <= y_train.max() + 1e-6
+
+
+def test_blend_weights_and_per_model_predictions(fitted):
+    model, _, X_test = fitted
+    np.testing.assert_allclose(model.blend_.weights_.sum(), 1.0)
+    per_model = model.predict_per_model(X_test)
+    assert set(per_model) == set(model.blend_members_) | {"blend"}
+    np.testing.assert_allclose(per_model["blend"], model.predict(X_test))
+
+
+def test_summary_reports_the_eval_metric(fitted):
+    model, _, _ = fitted
+    scores = model.summary()
+    assert {"blend"} <= {entry["model"] for entry in scores}
     for entry in scores:
-        assert "model" in entry
-        assert "level" in entry
-        assert "oof_rmse" in entry
-        assert "oof_r2" in entry
-        assert "train_time" in entry
-        assert np.isfinite(entry["oof_rmse"]), f"oof_rmse is not finite for {entry['model']}"
-        assert np.isfinite(entry["oof_r2"]), f"oof_r2 is not finite for {entry['model']}"
+        assert entry["eval_metric"] == "r2"
+        assert np.isfinite(entry["oof_score"]), entry["model"]
+    assert len(model.summary(return_transforms=True)) > len(scores)
 
-    assert len(scores_with_transforms) >= len(scores)
+
+def test_predict_batching_matches_unbatched(fitted):
+    model, _, X_test = fitted
+    np.testing.assert_allclose(
+        model.predict(X_test, predict_batch_size=4), model.predict(X_test), atol=1e-6
+    )
+    with pytest.raises(ValueError):
+        model.predict(X_test, predict_batch_size=0)
+
+
+def test_missing_values_are_imputed_with_a_mask_channel(tmp_path):
+    X_train, y_train, X_test = _make_regression_data()
+    X_train[0, 0, 3] = np.nan
+    X_test[1, 0, 5] = np.nan
+    model = _model(tmp_path)
+    model.fit(X_train, y_train)
+    assert model.mask_channels_ == [0]
+    assert np.isfinite(model.predict(X_test)).all()
+
+
+def test_unequal_length_series(tmp_path):
+    X_train, y_train, X_test = _make_regression_data()
+    X_train = [x[:, : 20 + i % 10] for i, x in enumerate(X_train)]
+    X_test = [x[:, : 20 + i % 10] for i, x in enumerate(X_test)]
+    model = _model(tmp_path)
+    model.fit(X_train, y_train)
+    assert np.isfinite(model.predict(X_test)).all()
+
+
+def test_eval_metric_is_checked():
+    with pytest.raises(AssertionError):
+        TSCGlueRegressor(eval_metric="accuracy")
