@@ -22,12 +22,10 @@ from sklearn.preprocessing import label_binarize
 EVAL_METRICS = ("accuracy", "f1", "log_loss", "roc_auc", "average_precision")
 
 
-def log(message: str, level: int, verbose: int, start_time=None, current_time=None):
+def log(message: str, level: int, verbose: int, start_time=None):
     if verbose >= level:
         if start_time is not None:
-            if current_time is None:
-                current_time = perf_counter()
-            print(f"[{current_time - start_time:.2f}s] {message}")
+            print(f"[{perf_counter() - start_time:.2f}s] {message}")
         else:
             print(message)
 
