@@ -56,6 +56,20 @@ from tscglue.utils import (
 from tscglue.features_weasel import WEASELTransformerV2Unsupervised
 
 
+def _etc200(seed=None, n_jobs=1, **_):
+    return ExtraTreesClassifier(
+        n_estimators=200,
+        criterion="entropy",
+        max_features="sqrt",
+        random_state=seed,
+        n_jobs=n_jobs,
+    )
+
+
+def _ridge10(n_jobs=1, **_):
+    return RidgeClassifierCVDecisionProba(alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs)
+
+
 MODELS_DICTIONARY = {
     "quant-etc": (
         {"quant": NoScaler},
@@ -144,9 +158,7 @@ MODELS_DICTIONARY = {
     ),
     "fm-p-ridgecv": (
         {"mantis": StandardScaler, "chronos2": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
-            alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs
-        ),
+        _ridge10,
     ),
     "rstsf-random-etc": (
         {"rstsf-random": NoScaler},
@@ -161,55 +173,27 @@ MODELS_DICTIONARY = {
     ),
     "multirockethydra-etc": (
         {"hydra": NoScaler, "multirocket": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "rdst-etc": (
         {"rdst": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "fm-etc": (
         {"mantis": NoScaler, "chronos2": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "weasel-etc": (
         {"weasel": NoScaler},
-        lambda seed=None, n_jobs=1, **_: ExtraTreesClassifier(
-            n_estimators=200,
-            criterion="entropy",
-            max_features="sqrt",
-            random_state=seed,
-            n_jobs=n_jobs,
-        ),
+        _etc200,
     ),
     "quant-p-ridgecv": (
         {"quant": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
-            alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs
-        ),
+        _ridge10,
     ),
     "rstsf-random-p-ridgecv": (
         {"rstsf-random": StandardScaler},
-        lambda n_jobs=1, **_: RidgeClassifierCVDecisionProba(
-            alphas=np.logspace(-3, 3, 10), n_jobs=n_jobs
-        ),
+        _ridge10,
     ),
 }
 
