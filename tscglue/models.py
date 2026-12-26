@@ -622,7 +622,6 @@ class TSCGlueEnhanced(BaseClassifier):
         self._batch_for_call = None
         self.missing_values = missing_values
 
-        self.cv_splits = None
         self.feature_seed = np.random.default_rng(random_state)
 
         self._run_id = uuid.uuid4().hex[:16]
@@ -1147,9 +1146,6 @@ class TSCGlueEnhanced(BaseClassifier):
                 start_time=fit_start,
                 verbose=self.verbose,
             )
-
-        if self.cv_splits is None:
-            self.cv_splits = []
 
         mp_ctx = multiprocessing.get_context("forkserver")
 
