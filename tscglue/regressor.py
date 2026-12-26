@@ -4,10 +4,11 @@
    drcif) are fitted once on the training series, each in its own subprocess.
 2. Base models (a clipped RidgeCV and an ExtraTrees per representation, and a Rotation Forest
    on the tsfresh features, which is FreshPRINCE) are fitted fold by fold on the standardised
-   target. Their out-of-fold predictions are the stacking matrix.
+   target. The ridge models see every block standardised, with a floor on the spread and the
+   scaled features clipped to [-5, 5], so a near-constant column cannot blow up. Their out-of-fold predictions are the stacking matrix.
 3. Base models whose out-of-fold R² is 0 or less are dropped (the best one is always kept).
 4. Three stackers (non-negative linear, ridge, ExtraTrees) are fitted fold by fold on the
-   stacking matrix.
+   stacking matrix. The ExtraTrees stacker also sees a few statistics of each series.
 5. The served prediction is a Caruana blend of the kept base models and the stackers.
 
 ``eval_metric`` is one of ``rmse``, ``mae`` and ``r2``. It is the out-of-fold score every model
@@ -101,7 +102,50 @@ _SCALERS = {
 _MODELS = {f"{group}-{kind}": (group, kind) for group in _GROUPS for kind in ("ridge", "etr")}
 _MODELS["tsfresh-rotf"] = ("tsfresh", "rotf")  # FreshPRINCE
 _STACKERS = {"stack-nnls": "nnls", "stack-ridge": "ridge", "stack-etr": "etr"}
+_STATS_STACKERS = {"stack-etr"}  # stackers that also see the statistics of each series
+_FEATURE_CLIP = 5.0
 _RIDGE_ALPHAS = np.logspace(-1, 6, 15)
+
+
+class _GuardedScaler:
+    """A scaler whose standard deviation has a floor (1e-3 * |mean| + 1e-8) and whose output
+    is clipped to [-5, 5]. A near-constant training column then cannot blow up on a test
+    case."""
+
+    def __init__(self, scaler):
+        self.scaler = scaler
+
+    def fit(self, X, y=None):
+        self.scaler.fit(X)
+        if hasattr(self.scaler, "scale_") and hasattr(self.scaler, "mean_"):
+            floor = 1e-3 * np.abs(self.scaler.mean_) + 1e-8
+            self.scaler.scale_ = np.maximum(self.scaler.scale_, floor)
+        return self
+
+    def transform(self, X, y=None):
+        return np.clip(self.scaler.transform(X), -_FEATURE_CLIP, _FEATURE_CLIP)
+
+
+def _make_scalers(group, kind):
+    """Ridge sees every block standardised and guarded. The trees keep the scalers of
+    ``_SCALERS``: they do not need the standardising."""
+    if kind != "ridge":
+        return {f: _SCALERS[f]() for f in _GROUPS[group]}
+    return {
+        f: _GuardedScaler(SparseScaler() if f == "hydra" else StandardScaler())
+        for f in _GROUPS[group]
+    }
+
+
+def _series_stats(X, max_channels=8):
+    """Mean, std, min, max, first value, last value and slope of every series, for the first
+    ``max_channels`` channels of the prepared X (no NaN): ``(n_cases, 7 * channels)``."""
+    X = np.asarray(X, dtype=float)[:, :max_channels]
+    t = np.arange(X.shape[-1]) - (X.shape[-1] - 1) / 2
+    slope = ((X - X.mean(axis=-1, keepdims=True)) * t).sum(axis=-1) / max((t**2).sum(), 1e-12)
+    return np.concatenate(
+        [X.mean(-1), X.std(-1), X.min(-1), X.max(-1), X[..., 0], X[..., -1], slope], axis=1
+    )
 
 
 class _RidgeCVSafe(BaseEstimator, RegressorMixin):
@@ -141,7 +185,7 @@ def _train_one_model(
     y = read_array("y", directory)
     feature_dict = _load_feature_dict(directory, feature_specs)
     group, kind = _MODELS[model_name]
-    scaler = DictMultiScaler(scalers={f: _SCALERS[f]() for f in _GROUPS[group]})
+    scaler = DictMultiScaler(scalers=_make_scalers(group, kind))
     reg = _make_regressor(kind, model_seed, n_jobs)
     start = perf_counter()
     reg.fit(scaler.fit_transform(feature_dict, idx=train_idx), y[train_idx])
@@ -534,7 +578,7 @@ class TSCGlueRegressor(BaseRegressor):
                     verbose=self.verbose,
                 )
 
-                stack_oof = self._fit_stackers(oof, z, stacker_fold_seed, fit_start)
+                stack_oof = self._fit_stackers(oof, z, _series_stats(X), stacker_fold_seed, fit_start)
                 for m, p in stack_oof.items():
                     self._oof_scores.append(
                         {"model": m, "level": 1, "kept": True, "eval_metric": self.eval_metric,
@@ -630,9 +674,14 @@ class TSCGlueRegressor(BaseRegressor):
             )
         return {m: total[m] / count[m] for m in total}, times
 
-    def _fit_stackers(self, oof, z, stacker_fold_seed, fit_start):
-        """Fold-train the stackers on the kept base models' out-of-fold predictions. Returns
-        ``{stacker name: out-of-fold predictions}``."""
+    def _stack_input(self, name, matrix, stats):
+        """What a stacker sees: the base models' predictions, and for some the series stats."""
+        return np.hstack([matrix, stats]) if name in _STATS_STACKERS else matrix
+
+    def _fit_stackers(self, oof, z, stats, stacker_fold_seed, fit_start):
+        """Fold-train the stackers on the kept base models' out-of-fold predictions (and, for
+        some, the statistics of the series). Returns ``{stacker name: out-of-fold
+        predictions}``."""
         matrix = np.column_stack([oof[m] for m in self.kept_models_])
         splits = generate_folds(
             z, n_splits=self.k_folds, n_repetitions=1, random_state=stacker_fold_seed
@@ -643,10 +692,11 @@ class TSCGlueRegressor(BaseRegressor):
             seed = self._get_seed()
             pred = np.zeros(len(z))
             fitted = []
+            data = self._stack_input(name, matrix, stats)
             for train_idx, val_idx in splits:
                 model = _make_stacker(kind, seed, self._total_jobs())
-                model.fit(matrix[train_idx], z[train_idx])
-                pred[val_idx] = model.predict(matrix[val_idx])
+                model.fit(data[train_idx], z[train_idx])
+                pred[val_idx] = model.predict(data[val_idx])
                 fitted.append(model)
             self.stack_models_[name] = fitted
             stack_oof[name] = pred
@@ -731,8 +781,10 @@ class TSCGlueRegressor(BaseRegressor):
             out = {m: total[m] / count[m] for m in self.kept_models_}
 
             matrix = np.column_stack([out[m] for m in self.kept_models_])
+            stats = _series_stats(X)
             for name, fitted in self.stack_models_.items():
-                out[name] = np.mean([model.predict(matrix) for model in fitted], axis=0)
+                data = self._stack_input(name, matrix, stats)
+                out[name] = np.mean([model.predict(data) for model in fitted], axis=0)
             members = np.column_stack([out[m] for m in self.blend_members_])
             out["blend"] = self.blend_.predict(members)
             if self.save_trace:

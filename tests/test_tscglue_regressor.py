@@ -2,8 +2,9 @@
 
 import numpy as np
 import pytest
+from sklearn.preprocessing import StandardScaler
 
-from tscglue.regressor import TSCGlueRegressor
+from tscglue.regressor import TSCGlueRegressor, _GuardedScaler, _series_stats
 
 
 def _make_regression_data(n_train=40, n_test=15, n_channels=1, n_timesteps=30, seed=0):
@@ -83,3 +84,22 @@ def test_unequal_length_series(tmp_path):
 def test_eval_metric_is_checked():
     with pytest.raises(AssertionError):
         TSCGlueRegressor(eval_metric="accuracy")
+
+
+def test_guarded_scaler_floors_the_spread_and_clips():
+    """A near-constant training column must not blow up on a test case."""
+    rng = np.random.default_rng(0)
+    X = rng.normal(5.0, 1.0, (20, 3))
+    X[:, 0] = 7.0 + rng.normal(0, 1e-9, 20)
+    test = X.copy()
+    test[:, 0] = 7.1
+    out = _GuardedScaler(StandardScaler()).fit(X).transform(test)
+    assert np.abs(out).max() <= 5.0
+    assert out[0, 0] == 5.0
+
+
+def test_series_stats():
+    X = np.array([[[1.0, 2.0, 3.0, 4.0]]])
+    np.testing.assert_allclose(
+        _series_stats(X)[0], [2.5, np.std([1, 2, 3, 4]), 1.0, 4.0, 1.0, 4.0, 1.0]
+    )
