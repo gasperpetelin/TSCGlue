@@ -7,7 +7,6 @@ import threading
 import warnings
 from collections import namedtuple
 from contextlib import contextmanager
-from time import perf_counter
 
 import numpy as np
 import scipy.linalg
@@ -145,40 +144,17 @@ class AutoSelectKBestClassifier(BaseEstimator, ClassifierMixin):
             # An explicit classifier carries its own thread budget; n_jobs is not forced on it.
             clf = clone(self.classifier)
 
-        var = VarianceThreshold() if self.variance_filter else None
-        select = SelectKBest(score_func=self.score_func, k=k)
+        steps = [("var", VarianceThreshold())] if self.variance_filter else []
+        steps += [("select", SelectKBest(score_func=self.score_func, k=k)), ("clf", clf)]
 
         # Suppress f_classif "Features are constant" warnings: after CV fold splitting
         # and scaling, some features have near-zero variance that passes VarianceThreshold
         # but f_classif still treats as constant. These features are harmless (never selected).
         import warnings
 
-        # Steps are fitted one at a time rather than through Pipeline.fit purely so each
-        # can be timed; the order and the inputs are what Pipeline.fit would do. The
-        # already-fitted steps are then assembled into the Pipeline predict/predict_proba
-        # use, so nothing downstream changes.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            t0 = perf_counter()
-            Xt = var.fit_transform(X) if var is not None else X
-            t_var = perf_counter() - t0
-
-            t0 = perf_counter()
-            Xt = select.fit_transform(Xt, y)
-            t_select = perf_counter() - t0
-
-            t0 = perf_counter()
-            clf.fit(Xt, y)
-            t_clf = perf_counter() - t0
-
-        steps = [("var", var)] if var is not None else []
-        self.classifier_ = Pipeline([*steps, ("select", select), ("clf", clf)])
-        self.fit_times_ = {
-            "variance_s": t_var,
-            "select_s": t_select,
-            "clf_s": t_clf,
-            "total_s": t_var + t_select + t_clf,
-        }
+            self.classifier_ = Pipeline(steps).fit(X, y)
 
         # sklearn convention: expose classes_
         inner = self.classifier_.named_steps["clf"]
