@@ -21,21 +21,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin
 EPS = 1e-12
 
 
-def _members(X, n_classes):
-    """``(n_samples, n_members * n_classes)`` -> ``(n_members, n_samples, n_classes)``."""
-    return np.ascontiguousarray(X.reshape(len(X), -1, n_classes).transpose(1, 0, 2))
-
-
-def _combine(logP, a, t):
-    """softmax(a)-weighted mean of the members' softmax(logP / exp(t)), plus the parts the
-    gradient needs."""
-    Z = logP / np.exp(t)[:, None, None]
-    Q = np.exp(log_softmax(Z, axis=2))
-    w = softmax(a)
-    return np.tensordot(w, Q, axes=1), Q, Z, w
-
-
-class _Head(ClassifierMixin, BaseEstimator):
+class Head(ClassifierMixin, BaseEstimator):
     """A scikit-learn classifier whose classes are ``0 .. n_classes - 1``."""
 
     @property
@@ -45,8 +31,21 @@ class _Head(ClassifierMixin, BaseEstimator):
     def predict(self, X):
         return self.classes_[self.predict_proba(X).argmax(axis=1)]
 
+    def _members(self, X):
+        """``(n_samples, n_members * n_classes)`` -> ``(n_members, n_samples, n_classes)``."""
+        return np.ascontiguousarray(X.reshape(len(X), -1, self.n_classes).transpose(1, 0, 2))
 
-class WMean(_Head):
+    @staticmethod
+    def _combine(logP, a, t):
+        """softmax(a)-weighted mean of the members' softmax(logP / exp(t)), plus the parts the
+        gradient needs."""
+        Z = logP / np.exp(t)[:, None, None]
+        Q = np.exp(log_softmax(Z, axis=2))
+        w = softmax(a)
+        return np.tensordot(w, Q, axes=1), Q, Z, w
+
+
+class WMean(Head):
     """Per-member temperature + softmax weights, fit by log loss with an N(0, 1) prior on the log
     temperatures and weight logits (so it shrinks to a plain mean). ``weights=False`` fits
     temperatures only, with equal weights."""
@@ -56,13 +55,13 @@ class WMean(_Head):
         self.weights = weights
 
     def fit(self, X, y):
-        P = _members(X, self.n_classes)
+        P = self._members(X)
         logP = np.log(np.clip(P, EPS, 1))
         M, rows = P.shape[0], np.arange(len(y))
 
         def loss_and_grad(theta):
             a, t = (theta[:M], theta[M:]) if self.weights else (np.zeros(M), theta)
-            mix, Q, Z, w = _combine(logP, a, t)
+            mix, Q, Z, w = self._combine(logP, a, t)
             q = mix[rows, y]
             # the clamp has zero gradient below EPS
             inv = np.where(q > EPS, 1 / np.maximum(q, EPS), 0.0)
@@ -82,8 +81,8 @@ class WMean(_Head):
         return self
 
     def predict_proba(self, X):
-        P = _members(X, self.n_classes)
-        return _combine(np.log(np.clip(P, EPS, 1)), self.a_, self.t_)[0]
+        P = self._members(X)
+        return self._combine(np.log(np.clip(P, EPS, 1)), self.a_, self.t_)[0]
 
 
 def _selection_loss(y, p, binary):
@@ -95,7 +94,7 @@ def _selection_loss(y, p, binary):
     return float(-np.log(np.clip(p[np.arange(len(y)), y], eps, 1 - eps)).mean())
 
 
-class Caruana(_Head):
+class Caruana(Head):
     """Greedy ensemble selection by log loss (Caruana et al. 2004), re-implemented from
     AutoGluon's ``EnsembleSelection`` with its defaults: 25 rounds with replacement, random
     tie-breaking that prefers members already picked, rounded scores after round 1, and the
@@ -108,7 +107,7 @@ class Caruana(_Head):
         )
 
     def _tempered(self, X):
-        P = _members(X, self.n_classes)
+        P = self._members(X)
         if not self.temper:
             return P
         return np.stack([t.predict_proba(p) for t, p in zip(self.temps_, P)])
@@ -117,7 +116,7 @@ class Caruana(_Head):
         if self.temper:
             self.temps_ = [
                 WMean(self.n_classes, weights=False).fit(p, y)
-                for p in _members(X, self.n_classes)
+                for p in self._members(X)
             ]
         P = self._tempered(X)
         binary = P.shape[2] == 2
@@ -166,7 +165,7 @@ class Caruana(_Head):
         return np.tensordot(self.weights_, self._tempered(X), axes=1)
 
 
-class Mean(_Head):
+class Mean(Head):
     """Plain average of the members."""
 
     def __init__(self, n_classes):
@@ -176,10 +175,10 @@ class Mean(_Head):
         return self
 
     def predict_proba(self, X):
-        return _members(X, self.n_classes).mean(axis=0)
+        return self._members(X).mean(axis=0)
 
 
-class Blend(_Head):
+class Blend(Head):
     """``wmean-T-ll-L2``: temperature + weights over candidate heads, fit on their held-out
     predictions.
 
