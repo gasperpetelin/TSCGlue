@@ -21,7 +21,7 @@ def _model(tmp_path, **kwargs):
 @pytest.fixture(scope="module")
 def fitted(tmp_path_factory):
     X_train, y_train, X_test = _make_regression_data()
-    model = _model(tmp_path_factory.mktemp("regressor"), eval_metric=["rmse", "r2"])
+    model = _model(tmp_path_factory.mktemp("regressor"), eval_metric="r2")
     model.fit(X_train, y_train)
     return model, y_train, X_test
 
@@ -42,13 +42,13 @@ def test_blend_weights_and_per_model_predictions(fitted):
     np.testing.assert_allclose(per_model["blend"], model.predict(X_test))
 
 
-def test_summary_reports_every_selected_metric(fitted):
+def test_summary_reports_the_eval_metric(fitted):
     model, _, _ = fitted
     scores = model.summary()
     assert {"blend"} <= {entry["model"] for entry in scores}
     for entry in scores:
-        assert np.isfinite(entry["oof_rmse"]) and np.isfinite(entry["oof_r2"]), entry["model"]
-        assert "oof_mae" not in entry
+        assert entry["eval_metric"] == "r2"
+        assert np.isfinite(entry["oof_score"]), entry["model"]
     assert len(model.summary(return_transforms=True)) > len(scores)
 
 
@@ -82,4 +82,4 @@ def test_unequal_length_series(tmp_path):
 
 def test_eval_metric_is_checked():
     with pytest.raises(AssertionError):
-        TSCGlueRegressor(eval_metric=["rmse", "accuracy"])
+        TSCGlueRegressor(eval_metric="accuracy")

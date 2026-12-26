@@ -10,9 +10,8 @@
    stacking matrix.
 5. The served prediction is a Caruana blend of the kept base models and the stackers.
 
-``eval_metric`` takes one metric or a list of ``rmse``, ``mae`` and ``r2``. Every model's
-out-of-fold score is reported for each of them (see ``summary``); the first one decides what
-the blend minimises (``mae``, otherwise rmse).
+``eval_metric`` is one of ``rmse``, ``mae`` and ``r2``. It is the out-of-fold score every model
+reports in ``summary``, and ``mae`` makes the blend minimise the absolute error (otherwise rmse).
 """
 
 import multiprocessing
@@ -197,9 +196,8 @@ class TSCGlueRegressor(BaseRegressor):
         assert int(n_jobs_per_model) >= 1, (
             f"n_jobs_per_model must be at least 1; got {n_jobs_per_model}"
         )
-        metrics = (eval_metric,) if isinstance(eval_metric, str) else tuple(eval_metric)
-        assert metrics and all(m in _METRICS for m in metrics), (
-            f"eval_metric must be one or a list of {sorted(_METRICS)}; got {eval_metric!r}"
+        assert isinstance(eval_metric, str) and eval_metric in _METRICS, (
+            f"eval_metric must be one of {sorted(_METRICS)}; got {eval_metric!r}"
         )
         assert predict_batch_size is None or predict_batch_size > 0, (
             f"predict_batch_size must be positive; got {predict_batch_size}"
@@ -227,7 +225,6 @@ class TSCGlueRegressor(BaseRegressor):
         # of the stack (the best one is always kept).
         self.drop_nonpositive_r2 = bool(drop_nonpositive_r2)
 
-        self._metrics = metrics
         self._batch_for_call = None
         self._n_predict_traces = 0
         self.feature_seed = np.random.default_rng(random_state)
@@ -380,10 +377,9 @@ class TSCGlueRegressor(BaseRegressor):
         """Standardised predictions back to the units of y."""
         return p * self.y_std_ + self.y_mean_
 
-    def _scores(self, y, p) -> dict:
-        """The selected metrics of predictions ``p`` (standardised) against ``y``."""
-        p = self._to_target(p)
-        return {f"oof_{m}": _METRICS[m](y, p) for m in self._metrics}
+    def _score(self, y, p) -> float:
+        """``eval_metric`` of predictions ``p`` (standardised) against ``y``."""
+        return _METRICS[self.eval_metric](y, self._to_target(p))
 
     def cleanup(self):
         if self._base_dir.exists():
@@ -495,7 +491,7 @@ class TSCGlueRegressor(BaseRegressor):
         n_torch, n_smi = count_gpus()
         log(
             f"Starting fit, run_dir={self._base_dir}, n_jobs={self.n_jobs}, n_gpus={self.n_gpus} "
-            f"(torch {n_torch}, smi {n_smi}), eval_metric={list(self._metrics)}",
+            f"(torch {n_torch}, smi {n_smi}), eval_metric={self.eval_metric}",
             level=1,
             start_time=fit_start,
             verbose=self.verbose,
@@ -514,7 +510,6 @@ class TSCGlueRegressor(BaseRegressor):
                 stacker_fold_seed = self._get_seed()
 
                 oof, train_times = self._fit_base_models(executor, z, fit_start)
-                scores = {m: self._scores(y, oof[m]) for m in oof}
                 r2 = {m: r2_score(y, self._to_target(oof[m])) for m in oof}
                 self.kept_models_ = (
                     [m for m in oof if r2[m] > 0] if self.drop_nonpositive_r2 else list(oof)
@@ -527,8 +522,8 @@ class TSCGlueRegressor(BaseRegressor):
                             "model": m,
                             "level": 0,
                             "kept": m in self.kept_models_,
-                            "oof_r2": r2[m],
-                            **scores[m],
+                            "eval_metric": self.eval_metric,
+                            "oof_score": self._score(y, oof[m]),
                             "train_time": train_times[m],
                         }
                     )
@@ -542,7 +537,8 @@ class TSCGlueRegressor(BaseRegressor):
                 stack_oof = self._fit_stackers(oof, z, stacker_fold_seed, fit_start)
                 for m, p in stack_oof.items():
                     self._oof_scores.append(
-                        {"model": m, "level": 1, "kept": True, **self._scores(y, p)}
+                        {"model": m, "level": 1, "kept": True, "eval_metric": self.eval_metric,
+                         "oof_score": self._score(y, p)}
                     )
 
                 members = self.kept_models_ + list(stack_oof)
@@ -551,11 +547,11 @@ class TSCGlueRegressor(BaseRegressor):
                 )
                 self.blend_members_ = members
                 self.blend_ = CaruanaRegressor(
-                    metric="mae" if self._metrics[0] == "mae" else "rmse"
+                    metric="mae" if self.eval_metric == "mae" else "rmse"
                 ).fit(matrix, z)
                 self._oof_scores.append(
-                    {"model": "blend", "level": 2, "kept": True,
-                     **self._scores(y, self.blend_.predict(matrix))}
+                    {"model": "blend", "level": 2, "kept": True, "eval_metric": self.eval_metric,
+                     "oof_score": self._score(y, self.blend_.predict(matrix))}
                 )
                 weights = ", ".join(
                     f"{m}={w:.2f}" for m, w in zip(members, self.blend_.weights_) if w > 0
