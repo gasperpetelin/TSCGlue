@@ -30,7 +30,7 @@ from tscglue.features_hydra import HydraTransformerDevice
 from tscglue.features_rdst import RDSTFloat64
 from tscglue.features_rstsf import RSTSFRandomTransformer
 from tscglue.features_tsfm import Chronos2Embedding, MantisEmbedding
-from tscglue.heads import Blend, blend_candidates
+from tscglue.heads import Blend, Mean, blend_candidates
 from tscglue.unequal_length import FrontPadResample
 from tscglue.tabular import (
     AutoSelectKBestClassifier,
@@ -859,7 +859,8 @@ class TSCGlueEnhancedV4(BaseClassifier):
             return self.blend_.predict_proba(np.hstack([probas[m] for m in self.blend_members_]))
         mean_pools = self._mean_pools()
         if self.best_model in mean_pools:
-            return np.mean([probas[m] for m in mean_pools[self.best_model]], axis=0)
+            members = np.hstack([probas[m] for m in mean_pools[self.best_model]])
+            return Mean(len(self.classes_)).predict_proba(members)
         return probas[self.best_model]
 
     def _predict(self, X):
