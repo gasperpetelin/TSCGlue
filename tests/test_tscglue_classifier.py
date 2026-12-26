@@ -211,7 +211,8 @@ BATCH_PROBA_ATOL = 1e-6
 
 
 def test_predict_batching_matches_unbatched():
-    """A batched predict must agree with an unbatched one, head for head."""
+    """A batched predict must agree with an unbatched one, head for head. The constructor
+    value is the default and a per-call value applies to that call only."""
     X_train, y_train, X_test, _ = utils.load_dataset("Coffee")
     assert len(X_test) % 15 != 0, "batch size must leave a ragged final batch"
 
@@ -233,6 +234,15 @@ def test_predict_batching_matches_unbatched():
         # a batch larger than the whole collection
         oversized = model.predict_proba(X_test, predict_batch_size=10 * len(X_test))
 
+        # the stored value is the default, and a per-call value is not written back
+        model.predict_batch_size = 15
+        from_default = model.predict_proba(X_test)
+        model.predict_proba(X_test, predict_batch_size=10 * len(X_test))
+        assert model.predict_batch_size == 15
+        after_call = model.predict_proba(X_test)
+        with pytest.raises(ValueError):
+            model.predict_proba(X_test, predict_batch_size=0)
+
     assert set(batched_per_model) == set(ref_per_model)
     for name, ref in ref_per_model.items():
         got = batched_per_model[name]
@@ -243,32 +253,9 @@ def test_predict_batching_matches_unbatched():
 
     assert np.max(np.abs(batched_proba - ref_proba)) < BATCH_PROBA_ATOL
     assert np.max(np.abs(oversized - ref_proba)) < BATCH_PROBA_ATOL
+    assert np.max(np.abs(from_default - ref_proba)) < BATCH_PROBA_ATOL
+    assert np.max(np.abs(after_call - ref_proba)) < BATCH_PROBA_ATOL
     assert np.array_equal(batched_pred, ref_pred)
-
-
-def test_predict_batch_size_from_constructor_and_per_call():
-    """The constructor sets the default; a per-call value applies to that call only."""
-    X_train, y_train, X_test, _ = utils.load_dataset("Coffee")
-
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        model = TSCGlueClassifier(
-            random_state=0, k_folds=3, n_jobs=2, preset="medium", n_gpus=0, runs_dir=tmp_dir,
-            predict_batch_size=15,
-        )
-        model.fit(X_train, y_train)
-
-        from_constructor = model.predict_proba(X_test)
-        from_call = model.predict_proba(X_test, predict_batch_size=15)
-
-        # a per-call value must not be written back to the estimator
-        model.predict_proba(X_test, predict_batch_size=10 * len(X_test))
-        assert model.predict_batch_size == 15
-        assert np.max(np.abs(model.predict_proba(X_test) - from_constructor)) < BATCH_PROBA_ATOL
-
-        with pytest.raises(ValueError):
-            model.predict_proba(X_test, predict_batch_size=0)
-
-    assert np.max(np.abs(from_constructor - from_call)) < BATCH_PROBA_ATOL
 
 
 def test_save_trace_keeps_oof_and_per_model_predictions():
@@ -454,7 +441,7 @@ def test_hydra_transformer_is_device_routed():
     """A non-cpu device swaps aeon's hydra for the torch one; cpu keeps aeon's."""
     from aeon.transformations.collection.convolution_based._hydra import HydraTransformer
 
-    from tscglue.features_gpu import HydraTransformerDevice
+    from tscglue.features_hydra import HydraTransformerDevice
 
     assert isinstance(get_feature_transformer("hydra", seed=0), HydraTransformer)
     assert isinstance(get_feature_transformer("hydra", seed=0, device="cpu"), HydraTransformer)
@@ -502,7 +489,7 @@ def test_hydra_device_falls_back_to_cpu_without_cuda():
     if torch.cuda.is_available():
         pytest.skip("guard only fires when CUDA is absent")
 
-    from tscglue.features_gpu import HydraTransformerDevice
+    from tscglue.features_hydra import HydraTransformerDevice
 
     X, _ = _make_classification_data(n_per_class=3, n_classes=2, n_timesteps=64)
 
