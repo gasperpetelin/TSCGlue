@@ -5,7 +5,8 @@
 2. Base models (a clipped RidgeCV and an ExtraTrees per representation, and a Rotation Forest
    on the tsfresh features, which is FreshPRINCE) are fitted fold by fold on the standardised
    target. The ridge models see every block standardised, with a floor on the spread and the
-   scaled features clipped to [-5, 5], so a near-constant column cannot blow up. Their out-of-fold predictions are the stacking matrix.
+   scaled features clipped to [-5, 5], so a near-constant column cannot blow up. Their
+   out-of-fold predictions are the stacking matrix.
 3. Base models whose out-of-fold R² is 0 or less are dropped (the best one is always kept).
 4. Three stackers (non-negative linear, ridge, ExtraTrees) are fitted fold by fold on the
    stacking matrix. The ExtraTrees stacker also sees a few statistics of each series.
@@ -578,7 +579,8 @@ class TSCGlueRegressor(BaseRegressor):
                     verbose=self.verbose,
                 )
 
-                stack_oof = self._fit_stackers(oof, z, _series_stats(X), stacker_fold_seed, fit_start)
+                stats = _series_stats(X)
+                stack_oof = self._fit_stackers(oof, z, stats, stacker_fold_seed, fit_start)
                 for m, p in stack_oof.items():
                     self._oof_scores.append(
                         {"model": m, "level": 1, "kept": True, "eval_metric": self.eval_metric,
