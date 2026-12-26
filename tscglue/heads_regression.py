@@ -36,6 +36,17 @@ class MeanRegressor(Head):
         return self._clip(np.asarray(X, dtype=float).mean(axis=1))
 
 
+class MedianRegressor(Head):
+    """Median of the members: one wild member does not move it."""
+
+    def fit(self, X, y):
+        self._fit_range(y)
+        return self
+
+    def predict(self, X):
+        return self._clip(np.median(np.asarray(X, dtype=float), axis=1))
+
+
 class NNLSRegressor(Head):
     """Non-negative weights and a free intercept, fit by least squares."""
 

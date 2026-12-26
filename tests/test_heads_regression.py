@@ -4,7 +4,12 @@ import numpy as np
 import pytest
 from sklearn.base import clone
 
-from tscglue.heads_regression import CaruanaRegressor, MeanRegressor, NNLSRegressor
+from tscglue.heads_regression import (
+    CaruanaRegressor,
+    MeanRegressor,
+    MedianRegressor,
+    NNLSRegressor,
+)
 
 
 def _members(n=200, seed=0):
@@ -20,12 +25,24 @@ def _rmse(p, y):
     return float(np.sqrt(((p - y) ** 2).mean()))
 
 
-@pytest.mark.parametrize("head", [MeanRegressor(), NNLSRegressor(), CaruanaRegressor()])
+@pytest.mark.parametrize(
+    "head", [MeanRegressor(), MedianRegressor(), NNLSRegressor(), CaruanaRegressor()]
+)
 def test_heads_predict_inside_the_training_range(head):
     X, y = _members()
     p = head.fit(X, y).predict(X * 10)
     assert p.shape == y.shape
     assert p.min() >= y.min() and p.max() <= y.max()
+
+
+def test_median_ignores_one_wild_member():
+    X, y = _members()
+    X[:, 3] = 1e6  # one member is far off
+    mean_err = _rmse(MeanRegressor().fit(X, y).predict(X), y)
+    median_err = _rmse(MedianRegressor().fit(X, y).predict(X), y)
+    assert median_err < mean_err
+    expected = np.clip(np.median(X, axis=1), y.min(), y.max())
+    np.testing.assert_allclose(MedianRegressor().fit(X, y).predict(X), expected)
 
 
 def test_nnls_picks_the_informative_member():
