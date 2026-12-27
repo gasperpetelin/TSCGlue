@@ -8,8 +8,8 @@
    scaled features clipped to [-5, 5], so a near-constant column cannot blow up. Their
    out-of-fold predictions are the stacking matrix.
 3. Base models whose out-of-fold R² is 0 or less are dropped (the best one is always kept).
-4. Three stackers (non-negative linear, ridge, ExtraTrees) are fitted fold by fold on the
-   stacking matrix. The ExtraTrees stacker also sees a few statistics of each series.
+4. Five stackers (non-negative linear, ridge, ExtraTrees, RandomForest, MLP) are fitted fold
+   by fold on the stacking matrix. The ExtraTrees stacker also sees a few statistics of each series.
 5. The served prediction is a Caruana blend of the kept base models and the stackers.
 
 ``eval_metric`` is one of ``rmse``, ``mae`` and ``r2``. It is the out-of-fold score every model
@@ -31,9 +31,10 @@ import numpy as np
 from aeon.regression.base import BaseRegressor
 from aeon.regression.sklearn import RotationForestRegressor
 from sklearn.base import BaseEstimator, RegressorMixin
-from sklearn.ensemble import ExtraTreesRegressor
+from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
 from sklearn.linear_model import RidgeCV
 from sklearn.metrics import r2_score
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from tscglue.heads_regression import CaruanaRegressor, NNLSRegressor
@@ -49,7 +50,7 @@ from tscglue.models import (
     generate_folds,
     impute_missing,
 )
-from tscglue.tabular import ClippedRegressor, NoScaler, SparseScaler
+from tscglue.tabular import ClippedRegressor, MLPRegressorThreadLimited, NoScaler, SparseScaler
 from tscglue.unequal_length import FrontPadResample
 from tscglue.utils import (
     FeatureSpec,
@@ -102,7 +103,13 @@ _SCALERS = {
 # model name -> (group, regressor kind)
 _MODELS = {f"{group}-{kind}": (group, kind) for group in _GROUPS for kind in ("ridge", "etr")}
 _MODELS["tsfresh-rotf"] = ("tsfresh", "rotf")  # FreshPRINCE
-_STACKERS = {"stack-nnls": "nnls", "stack-ridge": "ridge", "stack-etr": "etr"}
+_STACKERS = {
+    "stack-nnls": "nnls",
+    "stack-ridge": "ridge",
+    "stack-etr": "etr",
+    "stack-rf": "rf",
+    "stack-mlp": "mlp",
+}
 _STATS_STACKERS = {"stack-etr"}  # stackers that also see the statistics of each series
 _FEATURE_CLIP = 5.0
 _RIDGE_ALPHAS = np.logspace(-1, 6, 15)
@@ -801,4 +808,14 @@ class TSCGlueRegressor(BaseRegressor):
 def _make_stacker(kind, seed, n_jobs):
     if kind == "etr":
         return ExtraTreesRegressor(n_estimators=200, random_state=seed, n_jobs=n_jobs)
+    if kind == "rf":
+        return RandomForestRegressor(n_estimators=200, random_state=seed, n_jobs=n_jobs)
+    if kind == "mlp":
+        return make_pipeline(
+            StandardScaler(),
+            MLPRegressorThreadLimited(
+                hidden_layer_sizes=(32,), alpha=1e-2, max_iter=1000, random_state=seed,
+                n_jobs=n_jobs,
+            ),
+        )
     return _make_regressor(kind, seed, n_jobs)
