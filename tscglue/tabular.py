@@ -13,7 +13,7 @@ import scipy.linalg
 from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, TransformerMixin, clone
 from sklearn.feature_selection import SelectKBest, VarianceThreshold, f_classif
 from sklearn.linear_model import RidgeClassifierCV
-from sklearn.neural_network import MLPClassifier
+from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.utils.extmath import softmax
 from threadpoolctl import threadpool_limits
@@ -255,6 +255,23 @@ class MLPClassifierThreadLimited(MLPClassifier):
     def predict_proba(self, X):
         with threadpool_limits(limits=None if self.n_jobs == -1 else self.n_jobs):
             return super().predict_proba(X)
+
+
+@_parent_params_and_n_jobs
+class MLPRegressorThreadLimited(MLPRegressor):
+    """MLPRegressor with ``n_jobs`` as a BLAS thread budget."""
+
+    def __init__(self, *, n_jobs=1, **kwargs):
+        super().__init__(**kwargs)
+        self.n_jobs = n_jobs
+
+    def fit(self, X, y):
+        with threadpool_limits(limits=None if self.n_jobs == -1 else self.n_jobs):
+            return super().fit(X, y)
+
+    def predict(self, X):
+        with threadpool_limits(limits=None if self.n_jobs == -1 else self.n_jobs):
+            return super().predict(X)
 
 
 class ClippedRegressor(BaseEstimator, RegressorMixin):

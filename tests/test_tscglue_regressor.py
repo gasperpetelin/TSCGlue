@@ -53,6 +53,13 @@ def test_summary_reports_the_eval_metric(fitted):
     assert len(model.summary(return_transforms=True)) > len(scores)
 
 
+def test_every_stacker_is_scored_and_predicts(fitted):
+    model, _, X_test = fitted
+    stackers = {"stack-nnls", "stack-ridge", "stack-etr", "stack-rf", "stack-mlp"}
+    assert stackers <= {entry["model"] for entry in model.summary()}
+    assert stackers <= set(model.predict_per_model(X_test))
+
+
 def test_predict_batching_matches_unbatched(fitted):
     model, _, X_test = fitted
     np.testing.assert_allclose(
