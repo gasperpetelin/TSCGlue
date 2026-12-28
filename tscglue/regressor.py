@@ -2,8 +2,8 @@
 
 1. Feature blocks (multirocket, hydra, quant, rdst, rstsf, weasel, mantis, chronos2, tsfresh,
    drcif) are fitted once on the training series, each in its own subprocess.
-2. Base models (a clipped RidgeCV and an ExtraTrees per representation, and a Rotation Forest
-   on the tsfresh features, which is FreshPRINCE) are fitted fold by fold on the standardised
+2. Base models (a clipped RidgeCV and an ExtraTrees per representation, and a Random Forest
+   on the tsfresh features) are fitted fold by fold on the standardised
    target. The ridge models see every block standardised, with a floor on the spread and the
    scaled features clipped to [-5, 5], so a near-constant column cannot blow up. Their
    out-of-fold predictions are the stacking matrix.
@@ -29,9 +29,8 @@ from time import perf_counter
 
 import numpy as np
 from aeon.regression.base import BaseRegressor
-from aeon.regression.sklearn import RotationForestRegressor
 from sklearn.base import BaseEstimator, RegressorMixin
-from sklearn.ensemble import ExtraTreesRegressor
+from sklearn.ensemble import ExtraTreesRegressor, RandomForestRegressor
 from sklearn.linear_model import RidgeCV
 from sklearn.metrics import r2_score
 from sklearn.preprocessing import StandardScaler
@@ -101,7 +100,7 @@ _SCALERS = {
 }
 # model name -> (group, regressor kind)
 _MODELS = {f"{group}-{kind}": (group, kind) for group in _GROUPS for kind in ("ridge", "etr")}
-_MODELS["tsfresh-rotf"] = ("tsfresh", "rotf")  # FreshPRINCE
+_MODELS["tsfresh-rf"] = ("tsfresh", "rf")
 _STACKERS = {"stack-nnls": "nnls", "stack-ridge": "ridge", "stack-etr": "etr"}
 _STATS_STACKERS = {"stack-etr"}  # stackers that also see the statistics of each series
 _FEATURE_CLIP = 5.0
@@ -171,8 +170,8 @@ def _make_regressor(kind, seed, n_jobs):
         return ExtraTreesRegressor(
             n_estimators=200, max_features="sqrt", random_state=seed, n_jobs=n_jobs
         )
-    if kind == "rotf":
-        return RotationForestRegressor(n_estimators=200, n_jobs=n_jobs, random_state=seed)
+    if kind == "rf":
+        return RandomForestRegressor(n_estimators=200, random_state=seed, n_jobs=n_jobs)
     if kind == "nnls":
         return NNLSRegressor()
     raise ValueError(f"Unknown regressor kind: {kind}")
